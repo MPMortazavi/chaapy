@@ -82,6 +82,7 @@ def test_setup_auto_commands_sync_publishes_once_on_startup():
     tester.startup()
     calls = tester.calls_of("setMyCommands")
     assert len(calls) == 1
+    assert tester.calls[0].method == "getMyCommands"          # read before replacing
     assert [c["command"] for c in calls[0].params["commands"]] == ["start", "help", "shop", "about"]
     assert [c["command"] for c in tester.bot.commands] == ["start", "help", "shop", "about"]
 
@@ -101,7 +102,10 @@ async def test_setup_auto_commands_async_and_empty_list():
     setup_auto_commands(dp2, delete_if_empty=True)
     tester2 = AsyncBotTester(dp2)
     await tester2.startup()
-    assert [c.method for c in tester2.calls] == ["deleteMyCommands"]
+    assert [c.method for c in tester2.calls] == ["getMyCommands"]  # already empty: nothing to delete
+    tester2.bot.commands = [{"command": "old", "description": "old one"}]
+    await tester2.startup()
+    assert [c.method for c in tester2.calls][-2:] == ["getMyCommands", "deleteMyCommands"]
 
 
 def test_api_error_is_logged_not_raised(caplog):
@@ -123,3 +127,24 @@ def test_handlers_registered_after_setup_are_included():
     tester = BotTester(dp)
     tester.startup()
     assert tester.bot.commands == [{"command": "late", "description": "ثبت بعدی"}]
+
+
+def test_unchanged_list_is_not_rewritten():
+    dp = _dp()
+    setup_auto_commands(dp)
+    tester = BotTester(dp)
+    tester.startup()
+    tester.startup()                                    # second start: same list on the server
+    assert len(tester.calls_of("setMyCommands")) == 1
+    tester.bot.commands[0]["description"] = "changed elsewhere"
+    tester.startup()
+    assert len(tester.calls_of("setMyCommands")) == 2
+
+
+def test_read_failure_still_publishes(caplog):
+    dp = _dp()
+    setup_auto_commands(dp)
+    tester = BotTester(dp)
+    tester.bot.queue_error("getMyCommands", 500, "Internal error")
+    tester.startup()
+    assert len(tester.calls_of("setMyCommands")) == 1 and "Could not read" in caplog.text

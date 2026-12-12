@@ -12,7 +12,7 @@
 - README section «تست کردن ربات»
 - `chaapar.utils.broadcast()` / `Broadcast`: send to many chats with a global rate cap and concurrency (threads for `Bot`, tasks for `AsyncBot`), honours 429 `retry_after` by pausing every worker, stops on a daily limit, per-chat results (`ok` / `forbidden` / `failed` / `not_sent`), cancellable from any thread, throttled progress callback, `send=` for any API call
 - `chaapar.utils.ErrorReporter`: opt-in outer middleware for `dp.errors` that sends a concise report (error, user/chat/text, end of the traceback) to admin chats; only unhandled errors by default (`report_handled=True` for all), `ignore=[...]` (rate-limit errors are never reported), per-error dedup with repeat count, per-minute cap, always within 4000 characters; `report(bot, exc)` for manual use; sync and async
-- Auto commands: `Command(..., description=...)` / `CommandStart(description=...)` (or the handler flag `flags={"description": ...}`) and `chaapar.utils.collect_commands(router)` / `setup_auto_commands(dp)` to publish the command list with `setMyCommands` on startup (opt-in; validated against the server's rules, max 20, aliases and regex commands skipped)
+- Auto commands: `Command(..., description=...)` / `CommandStart(description=...)` (or the handler flag `flags={"description": ...}`) and `chaapar.utils.collect_commands(router)` / `setup_auto_commands(dp)` to publish the command list with `setMyCommands` on startup (opt-in; reads `getMyCommands` first and writes only when the list changed; validated against the server's rules, max 20, aliases and regex commands skipped)
 
 ### Fixed
 

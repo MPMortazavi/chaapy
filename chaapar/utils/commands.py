@@ -91,7 +91,10 @@ def collect_commands(router: Any, *, extra: Iterable[CommandLike] = ()) -> List[
 
 def setup_auto_commands(dispatcher: Any, *, extra: Iterable[CommandLike] = (),
                         delete_if_empty: bool = False) -> Any:
-    """Opt-in: call ``setMyCommands`` with :func:`collect_commands` on every startup.
+    """Opt-in: publish :func:`collect_commands` with ``setMyCommands`` on every startup.
+
+    The current list is read with ``getMyCommands`` first and only replaced when it
+    differs (same commands, descriptions and order means no write).
 
     Works with polling (``run_polling`` / ``start_polling``, every bot), the aiohttp
     webhook ``setup_application`` and anything else that runs the startup hooks.
@@ -107,11 +110,21 @@ def setup_auto_commands(dispatcher: Any, *, extra: Iterable[CommandLike] = (),
     async def publish_commands(bots: Any = (), bot: Any = None) -> None:
         commands = collect_commands(dispatcher, extra=extra)
         targets = tuple(bots) or ((bot,) if bot is not None else ())
+        wanted = [(c.command, c.description) for c in commands]
         for target in targets:
+            # setMyCommands replaces the whole list: read it first and only write a change
+            try:
+                current = await maybe_await(target.get_my_commands())
+                current_pairs: Optional[list] = [(c.command, c.description) for c in current or []]
+            except ChaaparError as exc:
+                logger.warning("Could not read the command list of bot id=%s: %s", target.id, exc)
+                current_pairs = None
+            if current_pairs == wanted:
+                continue
             try:
                 if commands:
                     await maybe_await(target.set_my_commands(commands))
-                elif delete_if_empty:
+                elif delete_if_empty and current_pairs != []:
                     await maybe_await(target.delete_my_commands())
             except ChaaparError as exc:
                 logger.warning("Could not publish the command list of bot id=%s: %s", target.id, exc)
