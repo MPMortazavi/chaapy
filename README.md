@@ -523,6 +523,20 @@ assert result.completed
 - `rate`: حداکثر ارسال در ثانیه برای کل کار (`None` = بدون سقف)، `concurrency`: تعداد ارسال هم‌زمان، `by="user_id"` برای هدف‌گیری با `user_id`.
 - با 429 همهٔ کارگرها به اندازهٔ `retry_after` صبر می‌کنند و همان چت دوباره امتحان می‌شود (`max_retries`). سقف روزانه یا انتظار بیشتر از `max_wait` ارسال را متوقف می‌کند: بقیه `not_sent` می‌مانند و `result.stop_error` پر می‌شود.
 - نتیجهٔ هر چت در `result.results[chat_id]` است (`status`، `result`، `error`، `attempts`) و فهرست‌ها: `ok`، `forbidden` (403)، `failed`، `not_sent`. آیدی تکراری یک بار فرستاده می‌شود.
+- 403 (کاربر ربات را بسته یا استارت نکرده) نهایی است و دوباره امتحان نمی‌شود؛ در `result.forbidden` می‌آید.
+- قابل ادامه: `on_result(chat_result)` بلافاصله بعد از هر چت صدا زده می‌شود تا پیشرفت را ذخیره کنید، و اجرای بعدی با `skip=ids_done` همان‌ها را رد می‌کند (وضعیت `skipped`):
+
+```python
+from chaapar.testing import MockBot
+from chaapar.utils import broadcast
+
+bot = MockBot()
+done = {11, 12}                                   # مثلاً از فایل یا دیتابیس، از اجرای قطع‌شدهٔ قبلی
+result = broadcast(bot, [11, 12, 13, 14], "اطلاعیه", rate=None, skip=done,
+                   on_result=lambda r: done.add(r.chat_id))
+assert result.skipped == [11, 12] and result.ok == [13, 14] and done == {11, 12, 13, 14}
+```
+
 - `on_progress(progress)` حداکثر هر `progress_interval` ثانیه یک بار و یک بار در پایان صدا زده می‌شود (با `AsyncBot` می‌تواند async باشد)؛ خطایش فقط لاگ می‌شود.
 
 ## نکته‌های مخصوص چاپار

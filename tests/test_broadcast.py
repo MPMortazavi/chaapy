@@ -199,3 +199,35 @@ def test_async_send_with_sync_bot_is_an_error_per_chat():
 def test_validation_errors_are_collected():
     result = broadcast(MockBot(), [1, 2], "")  # MockBot rejects empty text like the server
     assert result.failed == [1, 2] and isinstance(result.results[1].error, BadRequest)
+
+
+async def test_resume_with_skip_and_on_result(any_bot):
+    any_bot.set_response("sendMessage", _responder(forbidden={3}))
+    done = set()
+
+    def save(r):
+        done.add(r.chat_id)                                 # e.g. persist to a file / database
+        if len(done) == 2:
+            job.cancel()                                     # simulate an interrupted run
+
+    job = Broadcast(any_bot, [1, 2, 3, 4, 5], "x", rate=None, concurrency=1, on_result=save)
+    first = await _run(job.run())
+    assert first.ok == [1, 2] and first.not_sent == [3, 4, 5] and done == {1, 2}
+
+    any_bot.reset_calls()
+    second = await _run(broadcast(any_bot, [1, 2, 3, 4, 5], "x", rate=None, skip=done, on_result=save))
+    assert second.skipped == [1, 2] and second.ok == [4, 5] and second.forbidden == [3]
+    assert sorted(c.params["chat_id"] for c in any_bot.calls_of("sendMessage")) == [3, 4, 5]
+    assert second.completed and "skipped=2" in repr(second)
+    assert second.results[3].attempts == 1                   # 403 is never retried
+
+
+async def test_async_on_result_callback():
+    bot = AsyncMockBot()
+    seen = []
+
+    async def save(r):
+        seen.append((r.chat_id, r.status))
+
+    await broadcast(bot, [1, 2], "x", rate=None, on_result=save)
+    assert sorted(seen) == [(1, "ok"), (2, "ok")]

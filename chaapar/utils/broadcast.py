@@ -30,6 +30,7 @@ OK = "ok"
 FORBIDDEN = "forbidden"
 ERROR = "error"
 NOT_SENT = "not_sent"
+SKIPPED = "skipped"
 
 SendFunc = Callable[[Any, int], Any]
 
@@ -39,7 +40,8 @@ class ChatResult:
     """Outcome for one chat.
 
     :ivar status: ``"ok"``, ``"forbidden"`` (403: blocked, not started, not a member),
-        ``"error"`` (any other failure) or ``"not_sent"`` (cancelled/stopped before it).
+        ``"error"`` (any other failure), ``"not_sent"`` (cancelled/stopped before it) or
+        ``"skipped"`` (listed in ``skip``, e.g. already sent by an earlier run).
     :ivar result: what the send returned (e.g. the :class:`Message`) when ok.
     :ivar error: the exception when it failed.
     :ivar attempts: send attempts made (429 retries included).
@@ -100,7 +102,12 @@ class BroadcastResult:
 
     @property
     def not_sent(self) -> List[int]:
+        """Chats never attempted: pass ``skip=`` the others to resume later."""
         return self._ids(NOT_SENT)
+
+    @property
+    def skipped(self) -> List[int]:
+        return self._ids(SKIPPED)
 
     @property
     def total(self) -> int:
@@ -112,8 +119,9 @@ class BroadcastResult:
         return not self.not_sent
 
     def __repr__(self) -> str:
+        skipped = f" skipped={len(self.skipped)}" if self.skipped else ""
         return (f"<BroadcastResult total={self.total} ok={len(self.ok)} forbidden={len(self.forbidden)} "
-                f"failed={len(self.failed)} not_sent={len(self.not_sent)}>")
+                f"failed={len(self.failed)} not_sent={len(self.not_sent)}{skipped}>")
 
 
 class Broadcast:
@@ -129,11 +137,17 @@ class Broadcast:
     :param max_retries: retries of one chat after a 429 (``TooManyRequests``).
     :param max_wait: a 429 asking to wait longer than this (or a ``daily`` limit) stops
         the broadcast; the rest is left ``not_sent`` and ``stop_error`` is set.
+    :param skip: ids not to send to (status ``"skipped"``), e.g. the ones an interrupted
+        run already finished: resume with ``skip=done_ids``.
+    :param on_result: ``on_result(chat_result)`` right after each chat is finished (ok,
+        forbidden or error; sync or async to match the bot), e.g. to save progress
+        so a crashed broadcast can be resumed. Its errors are logged and ignored.
     :param on_progress: ``on_progress(progress)`` (``async`` allowed with ``AsyncBot``),
         at most once per ``progress_interval`` seconds and once at the end. Its errors are
         logged and ignored.
 
-    A 429 pauses *every* worker for ``retry_after`` seconds (the limit is per bot), then
+    A 403 (``Forbidden``: the user blocked the bot or never started it) is final and
+    never retried. A 429 pauses *every* worker for ``retry_after`` seconds (the limit is per bot), then
     the chat is retried. The bot's own 429 retry (``retry_on_rate_limit``) still applies
     first; the broadcaster handles what it lets through.
     """
@@ -141,7 +155,9 @@ class Broadcast:
     def __init__(self, bot: Any, chat_ids: Iterable[int], text: Optional[str] = None, *,
                  send: Optional[SendFunc] = None, reply_markup: Any = None, by: str = "chat_id",
                  rate: Optional[float] = 10.0, concurrency: int = 4, max_retries: int = 3,
-                 max_wait: float = 300.0, on_progress: Optional[Callable[[BroadcastProgress], Any]] = None,
+                 max_wait: float = 300.0, skip: Iterable[int] = (),
+                 on_result: Optional[Callable[[ChatResult], Any]] = None,
+                 on_progress: Optional[Callable[[BroadcastProgress], Any]] = None,
                  progress_interval: float = 1.0) -> None:
         if (text is None) == (send is None):
             raise ValueError("pass either text or send")
@@ -164,20 +180,25 @@ class Broadcast:
         self.max_retries = max_retries
         self.max_wait = max_wait
         self.on_progress = on_progress
+        self.on_result = on_result
+        skip_set = set(skip)
         self.progress_interval = progress_interval
         self.is_async = bool(getattr(bot, "is_async", False))
         self._cancel = threading.Event()
         self._stop_error: Optional[BaseException] = None
         self._lock = threading.Lock()
         self._progress_lock = threading.Lock()
+        self._result_lock = threading.Lock()
         self._next_at = 0.0
         self._pause_until = 0.0
         self._last_progress = float("-inf")
         self._started = False
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._aevent: Optional[asyncio.Event] = None
-        self.result = BroadcastResult({cid: ChatResult(cid) for cid in self.chat_ids})
-        self.progress = BroadcastProgress(total=len(self.chat_ids))
+        self.result = BroadcastResult({cid: ChatResult(cid, SKIPPED if cid in skip_set else NOT_SENT)
+                                       for cid in self.chat_ids})
+        self._todo = [r for r in self.result.results.values() if r.status == NOT_SENT]
+        self.progress = BroadcastProgress(total=len(self._todo))
 
     # -- control ---------------------------------------------------------------
     def cancel(self) -> None:
@@ -281,6 +302,18 @@ class Broadcast:
             except Exception:  # noqa: BLE001
                 logger.exception("Broadcast on_progress failed")
 
+    def _notify_sync(self, item: ChatResult) -> None:
+        if self.on_result is None:
+            return
+        try:
+            with self._result_lock:  # one call at a time, even with several threads
+                value = self.on_result(item)
+            if inspect.isawaitable(value):
+                getattr(value, "close", lambda: None)()
+                logger.warning("on_result returned an awaitable with a sync Bot; it was not run")
+        except Exception:  # noqa: BLE001
+            logger.exception("Broadcast on_result failed")
+
     def _send_one_sync(self, item: ChatResult) -> None:
         while True:
             delay = self._slot()
@@ -306,13 +339,14 @@ class Broadcast:
                 due = self._finish(item, ERROR, error=exc)
             else:
                 due = self._finish(item, OK, result=result)
+            self._notify_sync(item)
             if due:
                 self._report_sync()
             return
 
     def _run_sync(self) -> BroadcastResult:
         started = time.monotonic()
-        items = list(self.result.results.values())
+        items = self._todo
         position = iter(items)
         take_lock = threading.Lock()
 
@@ -352,6 +386,16 @@ class Broadcast:
         except Exception:  # noqa: BLE001
             logger.exception("Broadcast on_progress failed")
 
+    async def _notify_async(self, item: ChatResult) -> None:
+        if self.on_result is None:
+            return
+        try:
+            value = self.on_result(item)
+            if inspect.isawaitable(value):
+                await value
+        except Exception:  # noqa: BLE001
+            logger.exception("Broadcast on_result failed")
+
     async def _wait(self, delay: float) -> bool:
         """Sleep ``delay`` seconds; ``True`` when cancelled meanwhile."""
         assert self._aevent is not None
@@ -385,6 +429,7 @@ class Broadcast:
                 due = self._finish(item, ERROR, error=exc)
             else:
                 due = self._finish(item, OK, result=result)
+            await self._notify_async(item)
             if due:
                 await self._report_async()
             return
@@ -395,7 +440,7 @@ class Broadcast:
         self._aevent = asyncio.Event()
         if self._cancel.is_set():
             self._aevent.set()
-        items = list(self.result.results.values())
+        items = self._todo
         position = iter(items)
 
         async def worker() -> None:
@@ -430,4 +475,4 @@ def broadcast(bot: Any, chat_ids: Iterable[int], text: Optional[str] = None, **k
 
 
 __all__ = ["Broadcast", "BroadcastResult", "BroadcastProgress", "ChatResult", "broadcast",
-           "OK", "FORBIDDEN", "ERROR", "NOT_SENT"]
+           "OK", "FORBIDDEN", "ERROR", "NOT_SENT", "SKIPPED"]
