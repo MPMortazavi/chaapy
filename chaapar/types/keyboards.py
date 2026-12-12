@@ -18,6 +18,8 @@ class InlineKeyboardButton(ChaaparObject):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if not isinstance(self.text, str):  # lazy translated texts and the like
+            self.text = str(self.text)
         actions = [a for a in (self.url, self.callback_data, self.copy) if a is not None]
         if len(actions) != 1:
             raise ValueError("InlineKeyboardButton needs exactly one of url, callback_data or copy")
@@ -47,6 +49,8 @@ class KeyboardButton(ChaaparObject):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if not isinstance(self.text, str):
+            self.text = str(self.text)
         if self.request_contact and self.request_location:
             raise ValueError("KeyboardButton cannot request both contact and location")
 
@@ -71,8 +75,8 @@ class ReplyKeyboardMarkup(ChaaparObject):
         data["keyboard"] = [
             [
                 b if isinstance(b, KeyboardButton)
-                else KeyboardButton(text=b) if isinstance(b, str)
-                else KeyboardButton.from_dict(b)
+                else KeyboardButton.from_dict(b) if isinstance(b, dict)
+                else KeyboardButton(text=b)
                 for b in row
             ]
             for row in rows

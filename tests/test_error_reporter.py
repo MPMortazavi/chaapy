@@ -1,7 +1,7 @@
 import pytest
 
 from chaapar import Dispatcher
-from chaapar.exceptions import Forbidden
+from chaapar.exceptions import Forbidden, TooManyRequests
 from chaapar.filters import ExceptionTypeFilter
 from chaapar.testing import AsyncBotTester, AsyncMockBot, BotTester, MockBot
 from chaapar.utils import ErrorReporter
@@ -180,3 +180,14 @@ def test_exception_filter_handler_and_reporter_together():
     tester = BotTester(dp)
     assert tester.send_text("x").handled
     assert tester.calls_of("sendMessage") == []
+
+
+def test_rate_limit_errors_are_never_reported():
+    bot = MockBot()
+    reporter = ErrorReporter(111, dedup_period=0)
+    assert reporter.report(bot, TooManyRequests("sendMessage", 429, "Too Many Requests", {"retry_after": 5})) is False
+    tester = BotTester(_boom_dp(ErrorReporter(111),
+                                exc_factory=lambda t: TooManyRequests("sendMessage", 429, "limit", {})))
+    with pytest.raises(TooManyRequests):
+        tester.send_text("x")
+    assert bot.calls == [] and tester.calls_of("sendMessage") == []

@@ -490,6 +490,7 @@ assert report.chat_id == 222 and "ZeroDivisionError" in report.text
 print(report.text.splitlines()[:3])              # ['⚠️ خطا در ربات', 'ZeroDivisionError: division by zero', 'رویداد: message · کاربر: 5 @user · چت: 5']
 ```
 
+- خطای محدودیت نرخ (`TooManyRequests`) هیچ‌وقت گزارش نمی‌شود تا فشار روی ربات بیشتر نشود.
 - خطای تکراری (همان نوع در همان خط) در هر `dedup_period` ثانیه یک بار فرستاده می‌شود و گزارش بعدی تعداد تکرارها را می‌گوید؛ `max_per_minute` سقف کل گزارش‌هاست.
 - متن گزارش هیچ‌وقت از ۴۰۰۰ نویسه (یا `max_length`) بیشتر نمی‌شود و انتهای traceback، که مهم‌تر است، نگه داشته می‌شود.
 - `report_handled=True` خطاهای گرفته‌شده را هم گزارش می‌کند؛ `bot=` ربات جداگانه‌ای برای ارسال گزارش است؛ `reporter.report(bot, exc)` بیرون از هندلرها (مثلاً در کار پس‌زمینه) هم کار می‌کند. شکست در ارسال گزارش فقط لاگ می‌شود.
