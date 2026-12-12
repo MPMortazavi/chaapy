@@ -169,7 +169,7 @@ class Message(ChaaparObject):
     @property
     def caption(self) -> Optional[str]:
         """Chaapar puts captions in ``text``; alias for readability."""
-        return self.text if (self.photo or self.document) else None
+        return (self.text or None) if (self.photo or self.document) else None
 
     @property
     def content_type(self) -> str:

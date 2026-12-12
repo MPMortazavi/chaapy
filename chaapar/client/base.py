@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
@@ -27,7 +28,7 @@ from ..types import (
     Update,
     WebhookInfo,
 )
-from ..types.input_file import InputFile, to_input_file
+from ..types.input_file import InputFile, guess_image_extension, to_input_file
 from ..types.objects import ReplyMarkup
 
 DEFAULT_API_URL = "https://web.chaapar.ir"
@@ -229,7 +230,11 @@ class BaseBot:
         if photo is None:
             raise ValueError('Parameter "photo" is required')
         params = {**_target(chat_id, user_id), "caption": caption, "reply_to": reply_to, "reply_markup": reply_markup}
-        return self._call("sendPhoto", params, files={"photo": (photo, "photo.jpg")}, parser=self._bind(Message))
+        default_name = "photo.jpg"
+        if isinstance(photo, (bytes, bytearray)):
+            # the server checks that the content matches the extension
+            default_name = f"photo.{guess_image_extension(bytes(photo)) or 'jpg'}"
+        return self._call("sendPhoto", params, files={"photo": (photo, default_name)}, parser=self._bind(Message))
 
     def send_document(
         self,
@@ -245,6 +250,11 @@ class BaseBot:
         """``sendDocument``: upload a file (max 25 MB, videos 100 MB)."""
         if document is None:
             raise ValueError('Parameter "document" is required')
+        if isinstance(document, (bytes, bytearray)) and not (document_name and os.path.splitext(document_name)[1]):
+            raise ValueError(
+                'Sending raw bytes needs "document_name" with an extension (e.g. "report.pdf"); '
+                "the server checks the file extension"
+            )
         params = {
             **_target(chat_id, user_id),
             "document_name": document_name,
