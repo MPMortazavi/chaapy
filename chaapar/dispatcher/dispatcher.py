@@ -21,6 +21,7 @@ from .router import Router
 logger = logging.getLogger("chaapar.dispatcher")
 
 MAX_POLLING_TIMEOUT = 25  # server limit
+FEED_SCRATCH_KEY = "_chaapar_feed"
 
 
 class _UpdateObserver:
@@ -131,6 +132,10 @@ class Dispatcher(Router):
             "event_from_user": user,
             "event_chat": chat,
             "bot_username": getattr(me, "username", None),
+            # scratch space shared by every copy of ``data`` while this one update is
+            # processed (e.g. ThrottlingMiddleware counts an event only once even when
+            # a handler raises SkipHandler and the next handler runs the middleware again)
+            FEED_SCRATCH_KEY: {},
         }
 
         key = self._storage_key(bot, getattr(chat, "id", None), getattr(user, "id", None))
@@ -334,7 +339,49 @@ class Dispatcher(Router):
         if any(getattr(b, "is_async", False) for b in bots):
             raise TypeError("Don't mix Bot and AsyncBot in one run_polling call")
         if len(bots) != 1:
-            threads = [threading.Thread(target=self._run_sync, args=(b,), kwargs=kwargs, daemon=True) for b in bots]
+            self._run_sync_many(bots, kwargs)
+            return
+        self._run_sync(bots[0], **kwargs)
+
+    def _run_sync_many(self, bots: tuple, kwargs: Dict[str, Any]) -> None:
+        """Poll several sync bots, one thread each, like :meth:`start_polling` does for async.
+
+        Startup/shutdown hooks run once (with every bot in ``bots``), the shared storage
+        is closed only after every thread stopped, and a fatal error in one thread
+        (e.g. :class:`Unauthorized`) stops the others and is re-raised here.
+        """
+        if self._running:
+            raise RuntimeError("Polling is already running")
+        close_bot_session = kwargs.pop("close_bot_session", True)
+        hook_data = {k: v for k, v in kwargs.items()
+                     if k not in ("polling_timeout", "limit", "skip_updates", "workers")}
+        workflow = {**self.workflow_data, **hook_data}
+        self._running = True
+        self._sync_stop.clear()
+        loop = asyncio.new_event_loop()
+        errors: list = []
+        errors_lock = threading.Lock()
+        started = False
+
+        def target(bot: BaseBot) -> None:
+            try:
+                self._run_sync(bot, close_bot_session=close_bot_session, _managed=True, **kwargs)
+            except BaseException as exc:  # noqa: BLE001 - reported by the main thread
+                logger.error("Polling for bot id=%s stopped: %r", bot.id, exc)
+                with errors_lock:
+                    errors.append(exc)
+                self._sync_stop.set()  # one fatal error stops every bot, as in async mode
+
+        threads: list = []
+        try:
+            for b in bots:  # an invalid token fails here, before anything starts
+                me = b.get_me()
+                self._me[b.id] = me
+                logger.info("Start polling for bot @%s (id=%s)", getattr(me, "username", "?"), b.id)
+            started = True
+            loop.run_until_complete(self.emit_startup({**workflow, "bots": bots, "bot": bots[0], "dispatcher": self}))
+            threads = [threading.Thread(target=target, args=(b,), name=f"chaapar-poll-{b.id}", daemon=True)
+                       for b in bots]
             for t in threads:
                 t.start()
             try:
@@ -342,8 +389,25 @@ class Dispatcher(Router):
                     t.join()
             except KeyboardInterrupt:
                 self._sync_stop.set()
-            return
-        self._run_sync(bots[0], **kwargs)
+                for t in threads:  # let each thread finish its request and its handlers
+                    t.join()
+        finally:
+            self._sync_stop.set()
+            try:
+                if started:
+                    loop.run_until_complete(
+                        self.emit_shutdown({**workflow, "bots": bots, "bot": bots[0], "dispatcher": self})
+                    )
+            finally:
+                loop.close()
+                if close_bot_session and not threads:  # threads close their own bot
+                    for b in bots:
+                        b.close()  # type: ignore[call-arg]
+                self.storage.close()  # only now: every thread is done with it
+                self._running = False
+                logger.info("Polling stopped")
+        if errors:
+            raise errors[0]
 
     async def _run_async_with_signals(self, *bots: BaseBot, **kwargs: Any) -> None:
         loop = asyncio.get_running_loop()
@@ -368,20 +432,30 @@ class Dispatcher(Router):
         skip_updates: bool = False,
         workers: int = 1,
         close_bot_session: bool = True,
+        _managed: bool = False,
         **kwargs: Any,
     ) -> None:
+        # ``_managed``: one thread of :meth:`_run_sync_many`, which owns the stop flag,
+        # the startup/shutdown hooks and the shared storage
         timeout = max(0, min(int(polling_timeout), MAX_POLLING_TIMEOUT))
-        self._sync_stop.clear()
+        if not _managed:
+            if self._running:
+                raise RuntimeError("Polling is already running")
+            self._running = True
+            self._sync_stop.clear()
         loop = asyncio.new_event_loop()
         workflow = {**self.workflow_data, **kwargs}
         executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="chaapar") if workers > 1 else None
         started = False  # shutdown hooks run only if startup hooks ran
         try:
-            me = bot.get_me()
-            self._me[bot.id] = me
-            logger.info("Start polling for bot @%s (id=%s)", getattr(me, "username", "?"), bot.id)
-            started = True
-            loop.run_until_complete(self.emit_startup({**workflow, "bots": (bot,), "bot": bot, "dispatcher": self}))
+            if not _managed:
+                me = bot.get_me()
+                self._me[bot.id] = me
+                logger.info("Start polling for bot @%s (id=%s)", getattr(me, "username", "?"), bot.id)
+                started = True
+                loop.run_until_complete(
+                    self.emit_startup({**workflow, "bots": (bot,), "bot": bot, "dispatcher": self})
+                )
             offset: Optional[int] = None
             if skip_updates:
                 cleared = bot.get_updates(offset=-1)
@@ -426,8 +500,10 @@ class Dispatcher(Router):
                 loop.close()
                 if close_bot_session:
                     bot.close()  # type: ignore[call-arg]
-                self.storage.close()
-                logger.info("Polling stopped")
+                if not _managed:
+                    self.storage.close()
+                    self._running = False
+                    logger.info("Polling stopped")
 
 
 __all__ = ["Dispatcher"]
