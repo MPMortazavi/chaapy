@@ -116,6 +116,14 @@ class ThrottlingMiddleware(BaseMiddleware):
             return await handler(event, data)
         if scope is not None:
             key = (key, scope)
+        # an event is counted once per rule: when a handler raises SkipHandler, the next
+        # matching handler runs this (inner) middleware again for the same event
+        scratch = data.get("_chaapar_feed")
+        if isinstance(scratch, dict):
+            counted = scratch.setdefault(("throttling", id(self)), set())
+            if key in counted:
+                return await handler(event, data)
+            counted.add(key)
         retry_after = self.check(key, limit, period)
         if not retry_after:
             return await handler(event, data)
