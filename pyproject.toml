@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chaapar-bot"
-version = "0.2.3"
+version = "0.3.0"
 description = "Modern sync & async Python framework for the Chaapar messenger Bot API (aiogram-style)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,6 +22,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = ["httpx>=0.24,<1.0"]
+
+[project.scripts]
+chaapy = "chaapar.cli:main"
+chaapar = "chaapar.cli:main"
 
 [project.optional-dependencies]
 aiohttp = ["aiohttp>=3.8"]

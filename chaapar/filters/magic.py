@@ -1,4 +1,4 @@
-"""A small, dependency-free "magic filter" (``F``) in the spirit of aiogram.
+"""A small, dependency-free "magic filter" (``F``).
 
 >>> F.text == "سلام"
 >>> F.text.startswith("/")

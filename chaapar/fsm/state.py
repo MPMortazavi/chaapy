@@ -1,4 +1,4 @@
-"""States and state groups (aiogram-style).
+"""States and state groups.
 
 >>> class Order(StatesGroup):
 ...     name = State()

@@ -1,8 +1,8 @@
 # chaapar-bot
 
-کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async** و سبک آشنای **aiogram**.
+کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async**.
 
-A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async, aiogram-style.
+A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async.
 
 - ✅ هر ۲۱ متد Bot API چاپار، با تایپ کامل
 - ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)
@@ -345,6 +345,13 @@ app = make_wsgi_app(dp, bot, secret_token=SECRET, path="/chaapar")
 ```
 
 با هر فریم‌ورک دیگری (FastAPI، Django، Flask): `await dp.feed_webhook_update(bot, body, headers, secret_token=SECRET)`.
+
+## ساخت پروژهٔ جدید
+
+```bash
+chaapy new mybot          # یا --async
+cd mybot && python bot.py
+```
 
 ## تست کردن ربات
 

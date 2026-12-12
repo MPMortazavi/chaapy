@@ -76,7 +76,7 @@ class Router:
     async def propagate_event(self, event_type: str, event: Any, data: Dict[str, Any]) -> Any:
         """Run this router's handlers, then its sub-routers.
 
-        aiogram semantics: outer middlewares wrap the whole subtree (this router and
+        Semantics: outer middlewares wrap the whole subtree (this router and
         its sub-routers), and when the router-level filters (``observer.filter``)
         reject the event, the sub-routers are skipped too.
         """

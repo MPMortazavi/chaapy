@@ -1,4 +1,4 @@
-"""Typed callback data (aiogram-style ``CallbackData`` factory).
+"""Typed callback data (``CallbackData`` factory).
 
 >>> class Product(CallbackData, prefix="prod"):
 ...     id: int
