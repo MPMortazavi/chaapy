@@ -18,6 +18,7 @@ from collections import deque
 from typing import Any, Callable, Deque, Dict, Hashable, Iterable, Optional, Tuple, Type, Union
 
 from ..dispatcher.event import UNHANDLED, BaseMiddleware, CancelHandler
+from ..exceptions import TooManyRequests
 from ._maybe import drive, maybe_await
 
 logger = logging.getLogger("chaapar.error_reporter")
@@ -31,6 +32,8 @@ class ErrorReporter(BaseMiddleware):
     :param bot: bot used to send reports (default: the bot that got the update).
     :param report_handled: also report errors an error handler handled.
     :param ignore: exception classes that are never reported (e.g. ``Forbidden``).
+        Rate-limit errors (``TooManyRequests``) are never reported: a report would only
+        add more calls to a bot that is already over its limit.
     :param dedup_period: seconds during which the same error (same type and place)
         is reported only once; the next report says how many were skipped.
     :param max_per_minute: at most this many reports per minute in total.
@@ -129,7 +132,7 @@ class ErrorReporter(BaseMiddleware):
     # -- internals -------------------------------------------------------------
     def _admit(self, exception: BaseException) -> Optional[int]:
         """``None`` to skip; otherwise how many similar errors were skipped before."""
-        if self.ignore and isinstance(exception, self.ignore):
+        if isinstance(exception, TooManyRequests) or (self.ignore and isinstance(exception, self.ignore)):
             return None
         sig = self.signature(exception)
         now = self._clock()
