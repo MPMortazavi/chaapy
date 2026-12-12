@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 import types as _types
 import typing
 from typing import Any, ClassVar, Dict, Optional, Type, TypeVar
@@ -42,6 +43,8 @@ class CallbackData:
                 text = ""
             elif isinstance(value, bool):
                 text = "1" if value else "0"
+            elif isinstance(value, enum.Enum):
+                text = str(value.value)
             else:
                 text = str(value)
             if self.__separator__ in text:
@@ -78,6 +81,11 @@ def _cast(raw: str, tp: Any) -> Any:
         if raw == "":
             return None
         tp = args[0] if args else str
+    if isinstance(tp, type) and issubclass(tp, enum.Enum):
+        for member in tp:
+            if str(member.value) == raw:
+                return member
+        raise ValueError(f"{raw!r} is not a valid {tp.__name__}")
     if tp is bool:
         return raw in ("1", "true", "True")
     if tp is int:

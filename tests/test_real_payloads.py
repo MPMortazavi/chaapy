@@ -67,3 +67,29 @@ def test_send_document_bytes_with_name(bot, server):
 def test_server_path_is_not_a_local_file(bot):
     with pytest.raises(FileNotFoundError, match="Chaapar server"):
         bot.send_photo(1, "photos/6b1db919ba1a32.31647447.jpg")
+
+
+def test_callback_data_enum_roundtrip():
+    import enum
+    from typing import Optional
+
+    from chaapar.filters import CallbackData
+
+    class Color(enum.Enum):
+        RED = "r"
+        BLUE = "b"
+
+    class Level(enum.IntEnum):
+        LOW = 1
+        HIGH = 2
+
+    class Pick(CallbackData, prefix="pick"):
+        color: Color
+        level: Level
+        note: Optional[str] = None
+
+    packed = Pick(color=Color.BLUE, level=Level.HIGH).pack()
+    assert packed == "pick:b:2:"
+    obj = Pick.unpack(packed)
+    assert obj.color is Color.BLUE and obj.level is Level.HIGH and obj.note is None
+    assert not Pick.filter()(type("E", (), {"data": "pick:x:2:"})())
