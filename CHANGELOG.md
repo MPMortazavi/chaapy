@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — 2026-12-13
+
+- The project is now published on PyPI as `chaapy` (`pip install chaapy`); the import package is still `chaapar`. Repository moved to github.com/MPMortazavi/chaapy
+- Releases are published to PyPI automatically from tags
+
 ## 0.3.0 — 2026-12-13
 
 - New `chaapy` command (also `chaapar`, or `python -m chaapar`): `chaapy new mybot [--async]` creates a ready-to-run bot project with a passing test; `chaapy version`

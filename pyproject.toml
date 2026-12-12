@@ -3,8 +3,8 @@ requires = ["hatchling>=1.18"]
 build-backend = "hatchling.build"
 
 [project]
-name = "chaapar-bot"
-version = "0.3.0"
+name = "chaapy"
+version = "0.3.1"
 description = "Modern sync & async Python framework for the Chaapar messenger Bot API (aiogram-style)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,7 +33,7 @@ redis = ["redis>=4.2"]
 dev = ["pytest>=7", "pytest-asyncio>=0.21", "aiohttp>=3.8"]
 
 [project.urls]
-Homepage = "https://github.com/MPMortazavi/chaapar-bot"
+Homepage = "https://github.com/MPMortazavi/chaapy"
 Documentation = "https://docs.chaapar.ir"
 
 [tool.hatch.build.targets.wheel]

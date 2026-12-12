@@ -1,4 +1,4 @@
-# chaapar-bot
+# chaapy
 
 کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async**.
 
@@ -19,9 +19,9 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 ## نصب
 
 ```bash
-pip install git+https://github.com/MPMortazavi/chaapar-bot.git
+pip install chaapy
 # وب‌هوک با aiohttp:
-pip install "chaapar-bot[aiohttp] @ git+https://github.com/MPMortazavi/chaapar-bot.git"
+pip install "chaapy[aiohttp]"
 ```
 
 تنها وابستگی: `httpx`.
@@ -236,7 +236,7 @@ async def age(message, state: FSMContext):
 ### ذخیره FSM روی Redis
 
 ```bash
-pip install "chaapar-bot[redis]"
+pip install "chaapy[redis]"
 ```
 
 ```python

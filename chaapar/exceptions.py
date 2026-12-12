@@ -1,4 +1,4 @@
-"""Exceptions raised by chaapar-bot.
+"""Exceptions raised by chaapy.
 
 Every error returned by the Bot API (``{"ok": false, ...}``) is mapped to a
 subclass of :class:`ChaaparAPIError` based on its ``error_code``.

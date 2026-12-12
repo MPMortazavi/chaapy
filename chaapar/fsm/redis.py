@@ -1,4 +1,4 @@
-"""Redis FSM storage. Install with ``pip install "chaapar-bot[redis]"``.
+"""Redis FSM storage. Install with ``pip install "chaapy[redis]"``.
 
 Works for both sync and async bots: sync handlers use ``redis.Redis``, async
 handlers use ``redis.asyncio.Redis``. Clients are created lazily, so only the one
@@ -55,7 +55,7 @@ class RedisStorage(BaseStorage):
     @staticmethod
     def _require() -> None:
         if _redis is None:
-            raise ImportError('RedisStorage needs redis: pip install "chaapar-bot[redis]"')
+            raise ImportError('RedisStorage needs redis: pip install "chaapy[redis]"')
 
     @property
     def redis(self) -> Any:

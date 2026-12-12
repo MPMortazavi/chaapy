@@ -1,4 +1,4 @@
-"""Async bot behind a webhook (aiohttp). pip install chaapar-bot[aiohttp]"""
+"""Async bot behind a webhook (aiohttp). pip install chaapy[aiohttp]"""
 import os
 
 from aiohttp import web

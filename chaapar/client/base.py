@@ -167,7 +167,7 @@ class BaseBot:
         return f"{self.api_url}/bot{self.token}/{method}"
 
     def build_headers(self) -> Dict[str, str]:
-        headers = {"User-Agent": "chaapar-bot (python)"}
+        headers = {"User-Agent": "chaapy (python)"}
         if self.use_bearer:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers

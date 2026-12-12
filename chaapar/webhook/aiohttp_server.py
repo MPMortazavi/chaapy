@@ -19,7 +19,7 @@ from typing import Any, Optional, Set
 try:
     from aiohttp import web
 except ImportError as e:  # pragma: no cover
-    raise ImportError("Install aiohttp to use the webhook server: pip install chaapar-bot[aiohttp]") from e
+    raise ImportError("Install aiohttp to use the webhook server: pip install chaapy[aiohttp]") from e
 
 from ..client.base import BaseBot
 from ..dispatcher.dispatcher import Dispatcher
