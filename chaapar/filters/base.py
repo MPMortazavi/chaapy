@@ -184,6 +184,11 @@ class Command(Filter):
     >>> Command("start")
     >>> Command("help", "h", prefix="/!", ignore_case=True)
     >>> Command(re.compile(r"item_(\\d+)"))
+    >>> Command("help", description="راهنما")   # published by setup_auto_commands()
+
+    ``description`` (3-64 chars) is only metadata: :func:`chaapar.utils.collect_commands`
+    and :func:`chaapar.utils.setup_auto_commands` publish the commands that have one
+    with ``setMyCommands``.
     """
 
     def __init__(
@@ -192,6 +197,7 @@ class Command(Filter):
         prefix: str = "/",
         ignore_case: bool = True,
         ignore_mention: bool = False,
+        description: Optional[str] = None,
     ) -> None:
         flat: list = []
         for c in commands:
@@ -209,6 +215,7 @@ class Command(Filter):
         self.prefix = prefix
         self.ignore_case = ignore_case
         self.ignore_mention = ignore_mention
+        self.description = description
 
     def parse(self, text: str) -> Optional[CommandObject]:
         if not text or text[0] not in self.prefix:
@@ -247,8 +254,8 @@ class CommandStart(Command):
     """``/start`` with optional deep-link payload (``/start ref_123``)."""
 
     def __init__(self, deep_link: bool = False, deep_link_pattern: Optional[Union[str, Pattern[str]]] = None,
-                 ignore_mention: bool = False) -> None:
-        super().__init__("start", ignore_mention=ignore_mention)
+                 ignore_mention: bool = False, description: Optional[str] = None) -> None:
+        super().__init__("start", ignore_mention=ignore_mention, description=description)
         self.deep_link = deep_link
         self.pattern = re.compile(deep_link_pattern) if isinstance(deep_link_pattern, str) else deep_link_pattern
 

@@ -427,6 +427,42 @@ async def test_user_blocked_bot():
 - `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
 - سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض دقیقاً همین را برمی‌گرداند؛ پس `sent.text` در تست هم مثل سرور واقعی `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم به نتیجه اضافه می‌شوند.
 
+## فهرست خودکار دستورها (setMyCommands)
+
+توضیح دستور را همان‌جا که هندلر را می‌نویسید بدهید؛ `setup_auto_commands` در هر startup فهرست را با `setMyCommands` می‌فرستد (اختیاری است و تا صدایش نزنید کاری نمی‌کند):
+
+```python
+from chaapar import Dispatcher
+from chaapar.filters import Command, CommandStart
+from chaapar.utils import collect_commands, setup_auto_commands
+from chaapar.testing import BotTester
+
+dp = Dispatcher()
+
+@dp.message(CommandStart(description="شروع ربات"))
+def start(message): message.answer("سلام!")
+
+@dp.message(Command("help", "h", description="راهنما"))     # h فقط نام مستعار است
+def help_(message): message.answer("…")
+
+@dp.message(Command("stats"), flags={"description": "آمار"})  # توضیح با flag
+def stats(message): ...
+
+@dp.message(Command("debug"))                                # بدون توضیح: منتشر نمی‌شود
+def debug(message): ...
+
+setup_auto_commands(dp)                                      # با polling، وب‌هوک aiohttp و BotTester
+print([c.command for c in collect_commands(dp)])             # ['start', 'help', 'stats']
+
+tester = BotTester(dp)
+tester.startup()
+assert [c["command"] for c in tester.bot.commands] == ["start", "help", "stats"]
+```
+
+- فقط نام اول هر `Command` منتشر می‌شود؛ دستورهای regex یا با پیشوند غیر `/` نادیده گرفته می‌شوند و دستور تکراری یک بار می‌آید.
+- قوانین سرور (نام ۱ تا ۳۲ نویسهٔ `a-z0-9_` که با حرف شروع شود، توضیح ۳ تا ۶۴ نویسه، حداکثر ۲۰ دستور) پیش از ارسال بررسی می‌شود و خطای `ValueError` روشن می‌دهد.
+- `extra=[("about", "درباره ما")]` دستور اضافه می‌کند و `delete_if_empty=True` وقتی دستوری نیست فهرست قبلی را پاک می‌کند. خطای API فقط لاگ می‌شود و ربات را متوقف نمی‌کند.
+
 ## نکته‌های مخصوص چاپار
 
 - `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
