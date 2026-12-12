@@ -494,6 +494,35 @@ print(report.text.splitlines()[:3])              # ['⚠️ خطا در ربات
 - متن گزارش هیچ‌وقت از ۴۰۰۰ نویسه (یا `max_length`) بیشتر نمی‌شود و انتهای traceback، که مهم‌تر است، نگه داشته می‌شود.
 - `report_handled=True` خطاهای گرفته‌شده را هم گزارش می‌کند؛ `bot=` ربات جداگانه‌ای برای ارسال گزارش است؛ `reporter.report(bot, exc)` بیرون از هندلرها (مثلاً در کار پس‌زمینه) هم کار می‌کند. شکست در ارسال گزارش فقط لاگ می‌شود.
 
+## ارسال همگانی (Broadcast)
+
+`broadcast` یک پیام را با کنترل سرعت و هم‌زمانی به چت‌های زیادی می‌فرستد، به 429 احترام می‌گذارد و نتیجهٔ هر چت را جدا نگه می‌دارد. با `Bot` در چند thread اجرا می‌شود و نتیجه را برمی‌گرداند؛ با `AsyncBot` همان فراخوانی را `await` کنید:
+
+```python
+from chaapar.exceptions import Forbidden
+from chaapar.testing import MockBot
+from chaapar.utils import Broadcast, broadcast
+
+bot = MockBot()                                   # در برنامهٔ واقعی: Bot(TOKEN)
+bot.queue_error("sendMessage", 403, "user has not started the bot")
+
+result = broadcast(bot, [11, 12, 13], "اطلاعیهٔ جدید 📢", rate=10, concurrency=4)
+print(result)                                     # <BroadcastResult total=3 ok=2 forbidden=1 failed=0 not_sent=0>
+blocked = result.forbidden                        # کاربرانی که ربات را بسته‌اند، برای غیرفعال‌کردن
+assert len(result.ok) == 2 and len(blocked) == 1
+
+# هر چیز دیگری با send=، و پیشرفت/لغو:
+job = Broadcast(bot, range(20), send=lambda b, chat_id: b.send_message(chat_id, "🎁 کد: SALE"),
+                rate=None, on_progress=lambda p: print(f"{p.done}/{p.total}"), progress_interval=2)
+result = job.run()                                # job.cancel() از هر thread یا تسک دیگری متوقفش می‌کند
+assert result.completed
+```
+
+- `rate`: حداکثر ارسال در ثانیه برای کل کار (`None` = بدون سقف)، `concurrency`: تعداد ارسال هم‌زمان، `by="user_id"` برای هدف‌گیری با `user_id`.
+- با 429 همهٔ کارگرها به اندازهٔ `retry_after` صبر می‌کنند و همان چت دوباره امتحان می‌شود (`max_retries`). سقف روزانه یا انتظار بیشتر از `max_wait` ارسال را متوقف می‌کند: بقیه `not_sent` می‌مانند و `result.stop_error` پر می‌شود.
+- نتیجهٔ هر چت در `result.results[chat_id]` است (`status`، `result`، `error`، `attempts`) و فهرست‌ها: `ok`، `forbidden` (403)، `failed`، `not_sent`. آیدی تکراری یک بار فرستاده می‌شود.
+- `on_progress(progress)` حداکثر هر `progress_interval` ثانیه یک بار و یک بار در پایان صدا زده می‌شود (با `AsyncBot` می‌تواند async باشد)؛ خطایش فقط لاگ می‌شود.
+
 ## نکته‌های مخصوص چاپار
 
 - `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
