@@ -13,7 +13,7 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 🧱 میدل‌ویر داخلی و بیرونی، هندلر خطا، هوک startup/shutdown
 - 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۶۹ تست، پایتون ۳.۹ تا ۳.۱۳
+- 🧪 ۶۹ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
