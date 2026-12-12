@@ -143,6 +143,8 @@ class Message(ChaaparObject):
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
         if "chat" not in data and "chat_id" in data:  # results of send*/edit*
             data["chat"] = {"id": data.pop("chat_id")}
+        if not data.get("reply_to"):  # the server sends reply_to=0 for "not a reply"
+            data["reply_to"] = None
         if isinstance(data.get("chat"), dict):
             data["chat"] = Chat.from_dict(data["chat"])
         if isinstance(data.get("from_user"), dict):

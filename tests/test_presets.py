@@ -34,6 +34,8 @@ def test_content_presets():
 def test_message_properties():
     assert IsReply()(msg(reply_to=3))
     assert not IsReply()(msg())
+    assert not IsReply()(msg(reply_to=0))  # real server sends 0
+    assert msg(reply_to=0).reply_to is None
     assert IsForwarded()(msg(forward_from={"id": 9}))
     assert IsEdited()(msg(edited_at="2026-12-13T00:00:00Z"))
     assert not IsEdited()(msg())
