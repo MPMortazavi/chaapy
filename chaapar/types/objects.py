@@ -372,6 +372,7 @@ class CallbackQuery(ChaaparObject):
 
     def answer(self, text: Optional[str] = None, show_alert: bool = False) -> Any:
         """Answer the button press (the client waits ~6 seconds)."""
+        object.__setattr__(self, "_answered", True)  # lets helpers auto-answer only when needed
         return self.bot.answer_callback_query(callback_query_id=self.id, text=text, show_alert=show_alert)
 
 

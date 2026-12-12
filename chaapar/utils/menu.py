@@ -12,13 +12,20 @@
 ... async def lang(query, menu_action):
 ...     await query.answer("زبان")
 
-The route to the current submenu is kept in the button's callback data
-(``mn:<menu>:<id>/<id>/...``), so "back" returns to where the user came from even
-when a submenu is linked from several places, survives restarts and needs no
-FSM. Callback data is limited to 64 bytes: keep ids short.
+Nothing is stored: each press re-renders the menu from code. The route to the
+current submenu is kept in the button's callback data
+(``mn:<menu>:<fingerprint>:<id>/<id>/...``), so "back" returns to where the user
+came from even when a submenu is linked from several places, survives restarts
+and needs no FSM. The short fingerprint of the menu's structure detects buttons of
+an outdated menu (e.g. after a deploy changed it): such a press is answered with
+``stale_text`` and the message shows the current root menu. Navigation presses
+are answered automatically, and so are action presses handled by handlers
+registered on the menu itself (``@menu.on_action(...)``) that did not answer.
+Callback data is limited to 64 bytes: keep ids short.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -36,11 +43,12 @@ TextLike = Union[str, Any, Callable[[], Any]]
 
 class MenuCallback(CallbackData, prefix="mn"):
     menu: str
+    fp: str
     path: str
 
 
 def _text(value: TextLike) -> str:
-    if callable(value) and not isinstance(value, str) and not hasattr(value, "__html__"):
+    if callable(value) and not isinstance(value, str):
         value = value()
     return str(value)
 
@@ -49,14 +57,14 @@ class MenuNode:
     """A submenu (has children) or a leaf/action button. Create with :meth:`submenu`/:meth:`button`."""
 
     def __init__(self, menu: "Menu", node_id: str, text: TextLike, *, title: Optional[TextLike] = None,
-                 columns: Optional[int] = None, is_submenu: bool = False, url: Optional[str] = None) -> None:
+                 columns: Optional[int] = None, is_submenu: bool = False, link_url: Optional[str] = None) -> None:
         self.menu = menu
         self.id = node_id
         self.text = text
         self.title = title if title is not None else text
         self.columns = columns
         self.is_submenu = is_submenu
-        self.url = url
+        self.link_url = link_url
         self.children: List[MenuNode] = []
         self.parent: Optional[MenuNode] = None
 
@@ -81,7 +89,7 @@ class MenuNode:
     def url(self, text: TextLike, url: str) -> "MenuNode":
         """Add a link button (no callback, no id needed)."""
         self._require_submenu()
-        node = MenuNode(self.menu, "", text, url=url)
+        node = MenuNode(self.menu, "", text, link_url=url)
         node.parent = self
         self.children.append(node)
         return node
@@ -109,7 +117,7 @@ class _Link:
         self.target = target
         self.text = text if text is not None else target.text
         self.id = target.id
-        self.url = None
+        self.link_url = None
 
 
 @dataclass
@@ -122,13 +130,17 @@ class MenuAction:
 
 
 class _MenuFilter(Filter):
-    def __init__(self, menu: "Menu", ids: Optional[frozenset], navigation: bool) -> None:
+    def __init__(self, menu: "Menu", ids: Optional[frozenset], navigation: bool, stale: bool = False) -> None:
         self.menu = menu
         self.ids = ids
         self.navigation = navigation
+        self.stale = stale
 
     def __call__(self, event: Any, **data: Any) -> Any:
-        found = self.menu.resolve(getattr(event, "data", None))
+        raw = getattr(event, "data", None)
+        found = self.menu.resolve(raw)
+        if self.stale:  # this menu's prefix, but an old fingerprint or a route that no longer exists
+            return found is None and self.menu.owns(raw)
         if found is None:
             return False
         path, node = found
@@ -136,7 +148,7 @@ class _MenuFilter(Filter):
             return {"menu_path": path} if node.is_submenu else False
         if node.is_submenu or (self.ids is not None and node.id not in self.ids):
             return False
-        return {"menu_action": MenuAction(id=node.id, path=path, node=node), "callback_data": None}
+        return {"menu_action": MenuAction(id=node.id, path=path, node=node)}
 
 
 class Menu(Router):
@@ -150,7 +162,8 @@ class Menu(Router):
     """
 
     def __init__(self, name: str, title: TextLike, *, columns: int = 1, back_text: Optional[str] = "« بازگشت",
-                 home_text: Optional[str] = None) -> None:
+                 home_text: Optional[str] = None,
+                 stale_text: Optional[str] = "این منو قدیمی بود؛ منوی تازه را ببینید.") -> None:
         if not _ID_RE.match(name):
             raise ValueError("menu name must be 1-32 chars of A-Z, a-z, 0-9, _ and -")
         super().__init__(name=f"menu:{name}")
@@ -158,9 +171,13 @@ class Menu(Router):
         self.columns = columns
         self.back_text = back_text
         self.home_text = home_text
+        self.stale_text = stale_text
         self._nodes: Dict[str, MenuNode] = {}
+        self._fp: Optional[str] = None
         self.root = MenuNode(self, "", title, title=title, columns=columns, is_submenu=True)
         self.callback_query.register(self._navigate, _MenuFilter(self, None, navigation=True))
+        self.callback_query.register(self._stale, _MenuFilter(self, None, navigation=False, stale=True))
+        self.callback_query.middleware(_auto_answer)
 
     # -- building (delegates to the root) -------------------------------------
     def submenu(self, node_id: str, text: TextLike, *, title: Optional[TextLike] = None,
@@ -182,25 +199,44 @@ class Menu(Router):
         if node.id in self._nodes:
             raise ValueError(f"duplicate menu id {node.id!r} in menu {self.menu_name!r}")
         self._nodes[node.id] = node
+        self._fp = None
 
     def node(self, node_id: str) -> MenuNode:
         return self.root if node_id == "" else self._nodes[node_id]
 
     # -- paths -----------------------------------------------------------------
+    @property
+    def fingerprint(self) -> str:
+        """4 hex chars that change when the menu's structure (ids and nesting) changes."""
+        if self._fp is None:
+            def shape(node: Any) -> str:
+                if isinstance(node, _Link):
+                    return f"@{node.id}"
+                if not node.is_submenu:
+                    return node.id if not node.link_url else "~"
+                return node.id + "(" + ",".join(shape(c) for c in node.children) + ")"
+            self._fp = hashlib.sha1(shape(self.root).encode()).hexdigest()[:4]
+        return self._fp
+
+    def owns(self, data: Any) -> bool:
+        """``True`` for callback data that starts like this menu's buttons."""
+        return isinstance(data, str) and data.startswith(f"{MenuCallback.__prefix__}:{self.menu_name}:")
+
     def resolve(self, data: Any) -> Optional[Tuple[Tuple[str, ...], MenuNode]]:
-        """``(path, node)`` for callback data of this menu, else ``None`` (also for forged routes)."""
-        if not isinstance(data, str) or not data.startswith(f"{MenuCallback.__prefix__}:{self.menu_name}:"):
+        """``(path, node)`` for current callback data of this menu, else ``None``
+        (other data, an outdated fingerprint or a route that does not exist)."""
+        if not self.owns(data):
             return None
         try:
             cb = MenuCallback.unpack(data)
         except (ValueError, TypeError):
             return None
-        if cb.menu != self.menu_name:
+        if cb.menu != self.menu_name or cb.fp != self.fingerprint:
             return None
         path = tuple(p for p in cb.path.split("/") if p) if cb.path else ()
         node = self.root
         for node_id in path:
-            nxt = next((c for c in node.children if c.id == node_id and not getattr(c, "url", None)), None)
+            nxt = next((c for c in node.children if c.id == node_id and not c.link_url), None)
             if nxt is None:
                 return None
             node = nxt.target if isinstance(nxt, _Link) else nxt
@@ -209,7 +245,7 @@ class Menu(Router):
     def callback(self, path: Tuple[str, ...]) -> str:
         """Packed callback data for a route (raises ``ValueError`` over 64 bytes)."""
         try:
-            return MenuCallback(menu=self.menu_name, path="/".join(path)).pack()
+            return MenuCallback(menu=self.menu_name, fp=self.fingerprint, path="/".join(path)).pack()
         except ValueError as exc:
             raise ValueError(f"menu route {'/'.join(path)!r} does not fit in 64 bytes of callback "
                              "data; use shorter ids or a shallower menu") from exc
@@ -243,8 +279,8 @@ class Menu(Router):
         buttons: List[InlineKeyboardButton] = []
         for child in node.children:
             text = _text(child.text)
-            if child.url:
-                buttons.append(InlineKeyboardButton(text=text, url=child.url))
+            if child.link_url:
+                buttons.append(InlineKeyboardButton(text=text, url=child.link_url))
             else:
                 buttons.append(InlineKeyboardButton(text=text, callback_data=self.callback(self._child_path(path, child.id))))
         width = node.columns or self.columns
@@ -280,11 +316,33 @@ class Menu(Router):
                 raise KeyError(f"{i!r} is not an action button of menu {self.menu_name!r}")
         return _MenuFilter(self, frozenset(ids) if ids else None, navigation=False)
 
+    def on_action(self, *ids: str, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Decorator: handle these action buttons on the menu router itself.
+
+        Same as ``@menu.callback_query(menu.action(*ids))``; the press is answered
+        automatically after the handler unless the handler answered it.
+        """
+        return self.callback_query(self.action(*ids), **kwargs)
+
     async def _navigate(self, query: Any, menu_path: Tuple[str, ...]) -> Any:
         message = getattr(query, "message", None)
         if message is not None:
             await maybe_await(message.edit_text(self.text(menu_path), reply_markup=self.markup(menu_path)))
         return await maybe_await(query.answer())
+
+    async def _stale(self, query: Any) -> Any:
+        message = getattr(query, "message", None)
+        if message is not None:
+            await maybe_await(message.edit_text(self.text(), reply_markup=self.markup()))
+        return await maybe_await(query.answer(self.stale_text))
+
+
+async def _auto_answer(handler: Callable[..., Any], event: Any, data: Dict[str, Any]) -> Any:
+    """Answer a callback press the handler left unanswered (so the button stops spinning)."""
+    result = await handler(event, data)
+    if not getattr(event, "_answered", False) and hasattr(event, "answer"):
+        await maybe_await(event.answer())
+    return result
 
 
 __all__ = ["Menu", "MenuNode", "MenuAction", "MenuCallback"]
