@@ -164,9 +164,12 @@ class MockBotMixin:
     :param validate: answer like the server with ``BadRequest`` for documented limits
         (empty/too long text, caption > 4000, callback answer > 200, unknown chat
         action, ttl out of range, invalid command list).
-    :param minimal_results: return exactly the fields the docs list (e.g.
-        ``sendMessage`` -> only ``message_id`` and ``chat_id``). By default send/edit
-        results also carry ``date`` and ``text`` for convenience.
+    :param minimal_results: return exactly the fields the real server returns
+        (default; e.g. ``sendMessage`` -> only ``message_id`` and ``chat_id``), so code
+        that reads ``sent.text`` or ``sent.date`` fails in tests like it would in
+        production. ``minimal_results=False`` also adds ``date`` and ``text`` to
+        send/edit results. :attr:`CallRecord.message` always rebuilds ``text`` from
+        the request, whatever this setting is.
     """
 
     calls: List[CallRecord]
@@ -462,7 +465,7 @@ class MockBot(MockBotMixin, Bot):
 
     def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
                  username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
-                 validate: bool = True, minimal_results: bool = False, **kwargs: Any) -> None:
+                 validate: bool = True, minimal_results: bool = True, **kwargs: Any) -> None:
         super().__init__(**_mock_init(token, bot_id, kwargs))
         self._setup_mock(bot_id, username, name, validate, minimal_results)
 
@@ -482,7 +485,7 @@ class AsyncMockBot(MockBotMixin, AsyncBot):
 
     def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
                  username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
-                 validate: bool = True, minimal_results: bool = False, **kwargs: Any) -> None:
+                 validate: bool = True, minimal_results: bool = True, **kwargs: Any) -> None:
         super().__init__(**_mock_init(token, bot_id, kwargs))
         self._setup_mock(bot_id, username, name, validate, minimal_results)
 

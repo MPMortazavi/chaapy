@@ -404,7 +404,7 @@ async def test_user_blocked_bot():
 
 | نام | کار |
 |---|---|
-| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=False)` / `AsyncMockBot(...)` | ربات بدون شبکه؛ همهٔ پارامترهای `Bot` را هم می‌پذیرد |
+| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=True)` / `AsyncMockBot(...)` | ربات بدون شبکه؛ همهٔ پارامترهای `Bot` را هم می‌پذیرد |
 | `bot.calls` / `bot.calls_of("sendMessage")` / `bot.last_call()` | فهرست `CallRecord`ها: `method`، `params` (کیبورد به‌صورت dict)، `files`، `result`، `error`، `text`، `message` |
 | `bot.last_message` / `bot.sent_messages` | پیام‌هایی که ربات فرستاد، فوروارد یا ویرایش کرد |
 | `bot.queue_response(method, *items)` | پاسخ تماس‌های بعدی (به ترتیب): نتیجهٔ خام، نمونهٔ خطا یا تابع `(params) -> result` |
@@ -418,7 +418,7 @@ async def test_user_blocked_bot():
 - `user_id`، `chat_id` و `chat_type="group"` را هم به سازندهٔ تستر و هم به هر `send_*` می‌شود داد؛ آرگومان‌های اضافهٔ سازنده مثل workflow data به هندلرها تزریق می‌شوند.
 - خطایی که هندلر خطا آن را نگیرد به خود تست می‌رسد. خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `retry_on_rate_limit=True` تلاش دوباره بدون صبر شبیه‌سازی می‌شود.
 - `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
-- سرور در پاسخ ارسال فقط `message_id` و `chat_id` را برمی‌گرداند؛ MockBot برای راحتی `date` و `text` را هم می‌دهد. با `minimal_results=True` دقیقاً مثل سرور می‌شود.
+- سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض دقیقاً همین را برمی‌گرداند؛ پس `sent.text` در تست هم مثل سرور واقعی `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم به نتیجه اضافه می‌شوند.
 
 ## نکته‌های مخصوص چاپار
 

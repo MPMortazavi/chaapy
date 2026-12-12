@@ -83,7 +83,8 @@ async def test_send_message_records_and_increments(any_bot):
     first = await _maybe(any_bot.send_message(77, "سلام", reply_to=3))
     second = await _maybe(any_bot.send_message(user_id=8, text="دوم"))
     assert isinstance(first, Message) and first.bot is any_bot
-    assert first.chat.id == 77 and first.text == "سلام" and isinstance(first.date, int)
+    assert first.chat.id == 77
+    assert first.text is None and first.date is None  # minimal results by default, like the server
     assert second.message_id == first.message_id + 1 and second.chat.id == 8
     call = any_bot.calls[0]
     assert isinstance(call, CallRecord) and call.ok
@@ -113,6 +114,7 @@ async def test_reply_markup_is_recorded_as_plain_dict(any_bot):
 
 
 async def test_minimal_results_follow_the_docs_exactly():
+    assert MockBot().minimal_results is True and AsyncMockBot().minimal_results is True  # the default
     bot = MockBot(minimal_results=True)
     msg = bot.send_message(5, "hi")
     assert bot.last_call().result == {"message_id": 1, "chat_id": 5}
@@ -123,10 +125,22 @@ async def test_minimal_results_follow_the_docs_exactly():
     assert set(bot.last_call().result) == {"message_id", "chat_id", "edited_at"}
 
 
+@pytest.mark.parametrize("cls", [MockBot, AsyncMockBot])
+async def test_convenience_results_are_opt_in(cls):
+    bot = cls(minimal_results=False)
+    msg = await _maybe(bot.send_message(5, "hi"))
+    assert msg.text == "hi" and isinstance(msg.date, int)
+    edited = await _maybe(bot.edit_message(5, msg.message_id, "new"))
+    assert edited.text == "new" and edited.edited_at
+    photo = await _maybe(bot.send_photo(5, b"\x89PNG\r\n\x1a\nxx", caption="عکس"))
+    assert photo.caption == "عکس"
+
+
 async def test_every_method_has_a_documented_default(any_bot):
     b = any_bot
     photo = await _maybe(b.send_photo(1, b"\x89PNG\r\n\x1a\nxx", caption="عکس"))
-    assert photo.photo.startswith("photos/") and photo.caption == "عکس"
+    assert photo.photo.startswith("photos/") and photo.caption is None  # the server returns no text
+    assert b.last_message.caption == "عکس"
     assert b.last_call().files["photo"][0] == "photo.png" and b.last_call().files["photo"][1].startswith(b"\x89PNG")
     doc = await _maybe(b.send_document(1, b"%PDF", document_name="invoice.pdf"))
     assert doc.document.endswith(".pdf") and doc.document_name == "invoice.pdf"
@@ -860,7 +874,8 @@ def test_pytest_plugin_fixtures(tmp_path):
         def test_fixtures(mock_bot, async_mock_bot, update_factory):
             assert isinstance(mock_bot, MockBot) and isinstance(async_mock_bot, AsyncMockBot)
             assert isinstance(update_factory, UpdateFactory)
-            assert mock_bot.send_message(1, "x").text == "x"
+            assert mock_bot.send_message(1, "x").text is None   # minimal results, like the server
+            assert mock_bot.last_message.text == "x"
 
         def test_sync_tester(bot_tester):
             assert bot_tester(sync_dp).send_text("سلام").text == "سلام"
