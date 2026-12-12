@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-13
 
+- `RedisStorage` for FSM (sync + async), optional extra `chaapar-bot[redis]`, with key prefix and TTLs
+- `ChatActionSender`: keeps "typing…" (or any action) visible during long work, sync and async
 - Preset filters: `IsPrivate`, `IsGroup`, `IsChannel`, `IsText`, `IsPhoto`, `IsDocument`, `IsLocation`, `IsCommand`, `IsReply`, `IsForwarded`, `IsEdited`, `HasLink`, `HasMention`, `FromUser`, `InChat`
 - `ThrottlingMiddleware`: anti-flood with per-handler `flags={"throttling": ...}`, no extra dependencies
 - MIT license
