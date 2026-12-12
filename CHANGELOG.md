@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.3 — 2026-12-13
+
+Bug fixes from two full code reviews.
+
+- Outer middlewares now wrap handlers in sub-routers, and inner middlewares and router filters are inherited by sub-routers (aiogram-style). Router-level filters now guard their sub-routers
+- Middleware `data` no longer leaks between sibling routers
+- `ThrottlingMiddleware` cancels the handler properly; `CancelHandler` inside error handlers no longer escapes
+- Magic filter `.as_()` works with `&` / `|`; `CallbackDataFilter` is a real `Filter`; handler signature cache works with partials
+- Webhooks: secret compared as UTF-8 bytes, non-object JSON gets 400, WSGI `getMe` is thread-safe
+- Nameless stream uploads work; `send_document` asks for `document_name` when the stream has no name
+- A malformed update no longer stops polling forever (it is skipped and logged)
+- 429 falls back to the `Retry-After` header; error parsing is robust to odd `retry_after` / `error_code` / `parameters`
+- Shutdown hooks no longer run when startup never ran (e.g. bad token)
+- `JSONFileStorage`: unserialisable data is rejected without breaking later saves, memory matches disk, safe temp files
+- `ReplyKeyboardMarkup(keyboard=[["text"]])` built directly sends proper buttons
+- README examples fixed so every snippet runs
+
+Upgrade notes:
+- A middleware registered on both the dispatcher and a sub-router now runs twice for that sub-router's handlers; register it once
+- Nested `StatesGroup` states are now named `"Parent.Child:state"`, so saved states of nested groups from older versions will not match
+
 ## 0.2.2 — 2026-12-13
 
 - `CallbackData` fields typed as `Enum` / `IntEnum` are packed by value and unpacked back to the member (before, `str(member)` was packed and could not be read back)
