@@ -230,6 +230,20 @@ async def age(message, state: FSMContext):
 
 در حالت sync همین متدها بدون `await` کار می‌کنند (`SyncFSMContext`). ذخیره‌سازی: `MemoryStorage` (پیش‌فرض) یا `JSONFileStorage("fsm.json")`؛ برای ذخیره‌سازی دلخواه از `BaseStorage` ارث‌بری کنید. `Dispatcher(fsm_strategy="chat")` وضعیت را بین همهٔ اعضای گروه مشترک می‌کند.
 
+### ذخیره FSM روی Redis
+
+```bash
+pip install "chaapar-bot[redis]"
+```
+
+```python
+from chaapar.fsm import RedisStorage
+
+dp = Dispatcher(storage=RedisStorage.from_url("redis://localhost:6379/0", state_ttl=86400))
+```
+
+هم برای `Bot` و هم `AsyncBot` کار می‌کند. `prefix`، `state_ttl` و `data_ttl` قابل تنظیم‌اند و `redis` فقط وقتی لازم است که از این storage استفاده کنید.
+
 ## روترها، میدل‌ویر، خطا، تزریق وابستگی
 
 ```python
@@ -261,6 +275,20 @@ async def handler(message, bot, state, config, event_from_user, event_chat): ...
 ```
 
 `SkipHandler` را raise کنید تا هندلر بعدی اجرا شود و `CancelHandler` برای توقف کامل.
+
+## نمایش «در حال نوشتن…» حین کار طولانی
+
+```python
+from chaapar import ChatActionSender
+
+@dp.message(Command("ask"))
+async def ask(message):
+    async with ChatActionSender.typing(message.bot, message.chat.id):
+        answer = await slow_ai_call(message.text)
+    await message.answer(answer)
+```
+
+تا وقتی بلوک تمام نشده، اکشن هر چند ثانیه تکرار می‌شود. نسخه sync با `with` کار می‌کند؛ `upload_photo`، `upload_document` و `thinking` هم میانبر دارند.
 
 ## ضداسپم (Throttling)
 
