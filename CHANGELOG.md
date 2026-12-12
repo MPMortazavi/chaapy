@@ -10,6 +10,7 @@
   - `BotTester` / `AsyncBotTester`: feed updates through a `Dispatcher` (middlewares, filters, FSM, error handlers) with `send_text()`, `send_command()`, `send_callback()`, `press_button()`... and inspect the `FeedResult` (`text`, `messages`, `calls`, `callback_answer`, `handled`) and the FSM (`get_state()`, `get_data()`, `set_state()`)
   - Optional pytest fixtures in `chaapar.testing.pytest_plugin` (`pytest_plugins = ["chaapar.testing.pytest_plugin"]`)
 - README section «تست کردن ربات»
+- `chaapar.utils.ErrorReporter`: opt-in outer middleware for `dp.errors` that sends a concise report (error, user/chat/text, end of the traceback) to admin chats; only unhandled errors by default (`report_handled=True` for all), `ignore=[...]`, per-error dedup with repeat count, per-minute cap, always within 4000 characters; `report(bot, exc)` for manual use; sync and async
 - Auto commands: `Command(..., description=...)` / `CommandStart(description=...)` (or the handler flag `flags={"description": ...}`) and `chaapar.utils.collect_commands(router)` / `setup_auto_commands(dp)` to publish the command list with `setMyCommands` on startup (opt-in; validated against the server's rules, max 20, aliases and regex commands skipped)
 
 ### Fixed

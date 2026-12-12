@@ -456,6 +456,37 @@ assert [c["command"] for c in tester.bot.commands] == ["start", "help", "stats"]
 - قوانین سرور (نام ۱ تا ۳۲ نویسهٔ `a-z0-9_` که با حرف شروع شود، توضیح ۳ تا ۶۴ نویسه، حداکثر ۲۰ دستور) پیش از ارسال بررسی می‌شود و خطای `ValueError` روشن می‌دهد.
 - `extra=[("about", "درباره ما")]` دستور اضافه می‌کند و `delete_if_empty=True` وقتی دستوری نیست فهرست قبلی را پاک می‌کند. خطای API فقط لاگ می‌شود و ربات را متوقف نمی‌کند.
 
+## گزارش خطا به ادمین
+
+`ErrorReporter` (اختیاری) خلاصهٔ خطا و انتهای traceback را برای ادمین‌ها می‌فرستد. هندلرهای خطای خودتان اول اجرا می‌شوند و به‌طور پیش‌فرض فقط خطاهایی گزارش می‌شوند که هیچ هندلری آن‌ها را نگرفته:
+
+```python
+from chaapar import Dispatcher
+from chaapar.exceptions import Forbidden
+from chaapar.utils import ErrorReporter
+from chaapar.testing import BotTester
+
+dp = Dispatcher()
+ErrorReporter(admin_ids=[111, 222], ignore=[Forbidden], dedup_period=60).setup(dp)
+
+@dp.message()
+def buggy(message):
+    return 1 / 0
+
+tester = BotTester(dp)
+try:
+    tester.send_text("سلام")
+except ZeroDivisionError:
+    pass                                         # خطا همچنان بالا می‌آید و لاگ می‌شود
+report = tester.last_call("sendMessage")
+assert report.chat_id == 222 and "ZeroDivisionError" in report.text
+print(report.text.splitlines()[:3])              # ['⚠️ خطا در ربات', 'ZeroDivisionError: division by zero', 'رویداد: message · کاربر: 5 @user · چت: 5']
+```
+
+- خطای تکراری (همان نوع در همان خط) در هر `dedup_period` ثانیه یک بار فرستاده می‌شود و گزارش بعدی تعداد تکرارها را می‌گوید؛ `max_per_minute` سقف کل گزارش‌هاست.
+- متن گزارش هیچ‌وقت از ۴۰۰۰ نویسه (یا `max_length`) بیشتر نمی‌شود و انتهای traceback، که مهم‌تر است، نگه داشته می‌شود.
+- `report_handled=True` خطاهای گرفته‌شده را هم گزارش می‌کند؛ `bot=` ربات جداگانه‌ای برای ارسال گزارش است؛ `reporter.report(bot, exc)` بیرون از هندلرها (مثلاً در کار پس‌زمینه) هم کار می‌کند. شکست در ارسال گزارش فقط لاگ می‌شود.
+
 ## نکته‌های مخصوص چاپار
 
 - `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه +۱ مثل تلگرام). Dispatcher خودش این را مدیریت می‌کند.
