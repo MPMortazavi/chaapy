@@ -532,6 +532,90 @@ assert result.skipped == [11, 12] and result.ok == [13, 14] and done == {11, 12,
 
 - `on_progress(progress)` حداکثر هر `progress_interval` ثانیه یک بار و یک بار در پایان صدا زده می‌شود (با `AsyncBot` می‌تواند async باشد)؛ خطایش فقط لاگ می‌شود.
 
+## صفحه‌بندی و منوی چندسطحی
+
+### صفحه‌بندی (Pagination)
+
+`Pagination` فهرست را صفحه‌به‌صفحه با دکمه‌های قبلی/بعدی می‌سازد. چیزی ذخیره نمی‌شود: با هر کلیک صفحه از روی کد دوباره ساخته می‌شود و شمارهٔ صفحهٔ کهنه (مثلاً وقتی فهرست کوتاه‌تر شده) خودکار به بازهٔ درست محدود می‌شود:
+
+```python
+from chaapar import Dispatcher
+from chaapar.filters import CallbackData, Command
+from chaapar.utils import Pagination
+from chaapar.testing import BotTester
+
+class Product(CallbackData, prefix="prod"):
+    id: int
+
+PRODUCTS = [f"کالای {i}" for i in range(1, 13)]
+pages = Pagination("prod", per_page=5, columns=1)    # ۵ مورد در هر صفحه
+
+def products_kb(page):
+    return pages.keyboard(PRODUCTS, page, button=lambda t: (t, Product(id=PRODUCTS.index(t)))).as_markup()
+
+dp = Dispatcher()
+
+@dp.message(Command("shop"))
+def shop(message):
+    message.answer("محصولات:", reply_markup=products_kb(0))
+
+@dp.callback_query(pages.filter())                     # page تزریق می‌شود (از صفر)
+def turn(query, page):
+    query.message.edit_text(f"محصولات (صفحهٔ {pages.clamp(page, len(PRODUCTS)) + 1}):",
+                            reply_markup=products_kb(page))
+    query.answer()
+
+tester = BotTester(dp)
+tester.send_text("/shop")
+assert tester.press_button("»").text == "محصولات (صفحهٔ 2):"
+```
+
+- `button(item)` یک `InlineKeyboardButton` یا `(متن، CallbackData/رشته/لینک)` برمی‌گرداند. `keyboard()` یک `InlineKeyboardBuilder` برمی‌گرداند تا ردیف‌های دیگری با `row()` اضافه کنید (یا `builder=` بدهید).
+- `total=`: وقتی موارد از قبل برش خورده‌اند (مثلاً `LIMIT/OFFSET` دیتابیس) و فقط تعداد کل را می‌دانید.
+- `prev_text`، `next_text`، `first_text`، `last_text`، `counter="{page}/{pages}"` (یا `None`) و `wrap=True` قابل تنظیم‌اند. محدودیت ۸ ردیف و callback_data تا ۶۴ بایت همان هنگام ساخت بررسی می‌شود.
+
+### منوی چندسطحی با دکمهٔ بازگشت
+
+`Menu` درخت منو را در کد تعریف می‌کند و خودش یک `Router` است که رفتن به زیرمنو و «بازگشت» را انجام می‌دهد. مسیر فعلی در callback_data است (`mn:<منو>:<اثرانگشت>:<مسیر>`)، پس «بازگشت» به همان جایی برمی‌گردد که کاربر از آن آمده، حتی بعد از ری‌استارت و بدون FSM:
+
+```python
+from chaapar import Dispatcher
+from chaapar.filters import Command
+from chaapar.utils import Menu
+from chaapar.testing import BotTester
+
+menu = Menu("main", "منوی اصلی", home_text="🏠 خانه")
+settings = menu.submenu("set", "⚙️ تنظیمات", title="تنظیمات")
+lang = settings.submenu("lang", "🌐 زبان", title="انتخاب زبان", columns=2)
+lang.button("fa", "فارسی")
+lang.button("en", "English")
+menu.button("about", "ℹ️ درباره ما")
+menu.url("🌍 سایت", "https://example.com")
+
+dp = Dispatcher()
+dp.include_router(menu)
+
+@dp.message(Command("menu"))
+def open_menu(message):
+    menu.answer(message)
+
+@menu.on_action("fa", "en")                    # دکمه‌های نهایی؛ پاسخ callback خودکار است
+def pick_language(query, menu_action):
+    query.message.answer(f"زبان انتخاب شد: {menu_action.id}")
+
+tester = BotTester(dp)
+tester.send_text("/menu")
+tester.press_button("⚙️ تنظیمات")
+tester.press_button("🌐 زبان")
+assert tester.press_button("English").text == "زبان انتخاب شد: en"
+assert tester.press_button("« بازگشت").text == "تنظیمات"
+```
+
+- کلیک روی زیرمنو و بازگشت خودکار پاسخ داده می‌شود؛ هندلرهای `@menu.on_action(...)` هم اگر خودشان `query.answer()` نکنند خودکار پاسخ داده می‌شوند. `menu.action("about")` فیلتری است که هر جای دیگری هم کار می‌کند (آنجا پاسخ دادن با خودتان است).
+- اثرانگشت کوتاه ساختار منو در callback_data است: اگر منو عوض شده باشد (مثلاً بعد از دیپلوی) کلیک روی دکمهٔ قدیمی با `stale_text` پاسخ می‌گیرد و منوی اصلی تازه به‌جای پیام نشان داده می‌شود. مسیرهای جعلی یا حذف‌شده هم همین‌طور.
+- `node.link(submenu)` یک زیرمنو را از چند جا در دسترس می‌گذارد. `menu.keyboard(path)` و `menu.text(path)` برای ساخت دستی (مثلاً افزودن ردیف) هستند. عنوان و متن دکمه‌ها می‌توانند تابع یا متن ترجمه‌شدنی باشند و هنگام کلیک ساخته می‌شوند.
+- شناسه‌ها را کوتاه نگه دارید (`A-Z a-z 0-9 _ -`): کل مسیر باید در ۶۴ بایت callback_data جا شود؛ در غیر این صورت `ValueError` روشن می‌گیرید.
+
 ## نکته‌های مخصوص چاپار
 
 - `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
