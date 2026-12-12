@@ -1,0 +1,420 @@
+"""Shared logic of the sync and async bots.
+
+Every API method is written **once** here. It only builds the request and hands
+it to :meth:`BaseBot._call`, which the sync :class:`~chaapar.Bot` implements
+blocking and the :class:`~chaapar.AsyncBot` implements as a coroutine. So with
+``Bot`` you get the result directly and with ``AsyncBot`` you ``await`` it.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
+
+from ..exceptions import error_from_response
+from ..types import (
+    BanResult,
+    BotCommand,
+    BotInfo,
+    ChaaparObject,
+    Chat,
+    ChatActionResult,
+    ClearedUpdates,
+    Message,
+    PromoteResult,
+    RestrictResult,
+    Update,
+    WebhookInfo,
+)
+from ..types.input_file import InputFile, to_input_file
+from ..types.objects import ReplyMarkup
+
+DEFAULT_API_URL = "https://web.chaapar.ir"
+TOKEN_RE = re.compile(r"^\d+:[0-9a-fA-F]{32}$")
+
+Files = Dict[str, Tuple[str, bytes, str]]
+Parser = Optional[Callable[[Any], Any]]
+FileValue = Union[InputFile, str, bytes, Any]
+
+
+def _serialize(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, ChaaparObject):
+        return json.dumps(value.to_dict(), ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(_plain(value), ensure_ascii=False, separators=(",", ":"))
+    return str(value)
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, ChaaparObject):
+        return value.to_dict()
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
+
+
+def _to_unix(value: Union[int, float, _dt.datetime, _dt.timedelta, None]) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, _dt.timedelta):
+        return int((_dt.datetime.now(_dt.timezone.utc) + value).timestamp())
+    if isinstance(value, _dt.datetime):
+        if value.tzinfo is None:
+            value = value.astimezone()
+        return int(value.timestamp())
+    return int(value)
+
+
+def _target(chat_id: Optional[int], user_id: Optional[int]) -> Dict[str, Any]:
+    if chat_id is None and user_id is None:
+        raise ValueError('Either "chat_id" or "user_id" is required')
+    return {"chat_id": chat_id, "user_id": user_id}
+
+
+class BaseBot:
+    """Common configuration and every Bot API method.
+
+    :param token: token from ``@botfather`` (``<bot_id>:<32 hex>``).
+    :param api_url: server address, default ``https://web.chaapar.ir``.
+    :param timeout: HTTP timeout in seconds for normal calls.
+    :param retry_on_rate_limit: automatically wait and retry on 429.
+    :param max_retries: how many times to retry on 429 / network errors.
+    :param max_retry_after: never sleep longer than this many seconds for one 429
+        (a daily limit can ask for hours; then the error is raised instead).
+    :param use_bearer: send the token in an ``Authorization: Bearer`` header
+        instead of the URL path (keeps it out of proxy/access logs).
+    :param validate_token: check the token format locally.
+    """
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        api_url: str = DEFAULT_API_URL,
+        timeout: float = 30.0,
+        retry_on_rate_limit: bool = True,
+        max_retries: int = 3,
+        max_retry_after: float = 120.0,
+        use_bearer: bool = False,
+        validate_token: bool = True,
+    ) -> None:
+        token = (token or "").strip()
+        if validate_token and not TOKEN_RE.match(token):
+            raise ValueError("Invalid Chaapar bot token format (expected '<bot_id>:<32 hex chars>')")
+        self.token = token
+        self.api_url = api_url.rstrip("/")
+        self.timeout = timeout
+        self.retry_on_rate_limit = retry_on_rate_limit
+        self.max_retries = max_retries
+        self.max_retry_after = max_retry_after
+        self.use_bearer = use_bearer
+        self._me: Optional[BotInfo] = None
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+    @property
+    def id(self) -> int:
+        """Bot id, taken from the token."""
+        return int(self.token.split(":", 1)[0])
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} id={self.token.split(':', 1)[0] if self.token else '?'}>"
+
+    def build_url(self, method: str) -> str:
+        if self.use_bearer:
+            return f"{self.api_url}/bot-api/{method}"
+        return f"{self.api_url}/bot{self.token}/{method}"
+
+    def build_headers(self) -> Dict[str, str]:
+        headers = {"User-Agent": "chaapar-bot (python)"}
+        if self.use_bearer:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    @staticmethod
+    def prepare_data(params: Dict[str, Any]) -> Dict[str, str]:
+        return {k: s for k, v in params.items() if (s := _serialize(v)) is not None}
+
+    def _process_response(self, method: str, status: int, payload: Any) -> Any:
+        if not isinstance(payload, dict):
+            raise error_from_response(method, {"description": f"Invalid response: {payload!r}"}, status)
+        if not payload.get("ok"):
+            raise error_from_response(method, payload, status)
+        return payload.get("result")
+
+    def _call(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        files: Optional[Dict[str, FileValue]] = None,
+        parser: Parser = None,
+        timeout: Optional[float] = None,
+    ) -> Any:  # pragma: no cover - implemented by subclasses
+        raise NotImplementedError
+
+    @staticmethod
+    def _files(files: Optional[Dict[str, Tuple[FileValue, str]]]) -> Optional[Files]:
+        if not files:
+            return None
+        return {name: to_input_file(value, default).as_tuple() for name, (value, default) in files.items()}
+
+    def _bind(self, cls: Any) -> Callable[[Any], Any]:
+        return lambda data: cls.from_dict(data, bot=self)
+
+    def _bind_list(self, cls: Any) -> Callable[[Any], Any]:
+        return lambda data: [cls.from_dict(item, bot=self) for item in (data or [])]
+
+    def call(self, method: str, **params: Any) -> Any:
+        """Call any API method by name and get the raw ``result``.
+
+        Useful for methods added to the server before this library supports them.
+        """
+        return self._call(method, params)
+
+    # ------------------------------------------------------------------
+    # 🤖 basic
+    # ------------------------------------------------------------------
+    def get_me(self) -> Any:
+        """``getMe``: information about the bot. Returns :class:`BotInfo`."""
+        return self._call("getMe", parser=self._bind(BotInfo))
+
+    # ------------------------------------------------------------------
+    # ✉️ sending
+    # ------------------------------------------------------------------
+    def send_message(
+        self,
+        chat_id: Optional[int] = None,
+        text: str = "",
+        *,
+        user_id: Optional[int] = None,
+        reply_to: Optional[int] = None,
+        reply_markup: Optional[ReplyMarkup] = None,
+    ) -> Any:
+        """``sendMessage``: send a text (1-4000 chars) to ``chat_id`` or ``user_id``.
+
+        Returns a :class:`Message` with ``message_id`` and ``chat``.
+        """
+        params = {**_target(chat_id, user_id), "text": text, "reply_to": reply_to, "reply_markup": reply_markup}
+        return self._call("sendMessage", params, parser=self._bind(Message))
+
+    def send_photo(
+        self,
+        chat_id: Optional[int] = None,
+        photo: FileValue = None,
+        *,
+        user_id: Optional[int] = None,
+        caption: Optional[str] = None,
+        reply_to: Optional[int] = None,
+        reply_markup: Optional[ReplyMarkup] = None,
+    ) -> Any:
+        """``sendPhoto``: upload a photo (max 5 MB, png/jpg/gif/webp).
+
+        ``photo`` may be a path, raw bytes, a binary stream or an :class:`InputFile`.
+        """
+        if photo is None:
+            raise ValueError('Parameter "photo" is required')
+        params = {**_target(chat_id, user_id), "caption": caption, "reply_to": reply_to, "reply_markup": reply_markup}
+        return self._call("sendPhoto", params, files={"photo": (photo, "photo.jpg")}, parser=self._bind(Message))
+
+    def send_document(
+        self,
+        chat_id: Optional[int] = None,
+        document: FileValue = None,
+        *,
+        user_id: Optional[int] = None,
+        document_name: Optional[str] = None,
+        caption: Optional[str] = None,
+        reply_to: Optional[int] = None,
+        reply_markup: Optional[ReplyMarkup] = None,
+    ) -> Any:
+        """``sendDocument``: upload a file (max 25 MB, videos 100 MB)."""
+        if document is None:
+            raise ValueError('Parameter "document" is required')
+        params = {
+            **_target(chat_id, user_id),
+            "document_name": document_name,
+            "caption": caption,
+            "reply_to": reply_to,
+            "reply_markup": reply_markup,
+        }
+        return self._call(
+            "sendDocument", params, files={"document": (document, document_name or "document")},
+            parser=self._bind(Message),
+        )
+
+    def forward_message(self, chat_id: int, from_chat_id: int, message_id: int) -> Any:
+        """``forwardMessage``: forward a message; the bot must be in both chats."""
+        params = {"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id}
+        return self._call("forwardMessage", params, parser=self._bind(Message))
+
+    def send_chat_action(
+        self,
+        chat_id: Optional[int] = None,
+        action: str = "typing",
+        *,
+        user_id: Optional[int] = None,
+        ttl: Optional[int] = None,
+    ) -> Any:
+        """``sendChatAction``: show a status such as "typing…" (ttl 1-300 s, default 5)."""
+        params = {**_target(chat_id, user_id), "action": action, "ttl": ttl}
+        return self._call("sendChatAction", params, parser=self._bind(ChatActionResult))
+
+    # ------------------------------------------------------------------
+    # ✏️ editing & deleting
+    # ------------------------------------------------------------------
+    def edit_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: Optional[ReplyMarkup] = None,
+    ) -> Any:
+        """``editMessage``: edit the text (and optionally buttons) of the bot's own message."""
+        params = {"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup}
+        return self._call("editMessage", params, parser=self._bind(Message))
+
+    # aiogram-style alias
+    edit_message_text = edit_message
+
+    def delete_message(self, chat_id: int, message_id: int) -> Any:
+        """``deleteMessage``. Returns ``True`` when deleted."""
+        params = {"chat_id": chat_id, "message_id": message_id}
+        return self._call("deleteMessage", params, parser=lambda r: bool((r or {}).get("deleted", r)))
+
+    # ------------------------------------------------------------------
+    # 📥 updates & webhook
+    # ------------------------------------------------------------------
+    def get_updates(
+        self,
+        offset: Optional[int] = None,
+        limit: Optional[int] = None,
+        timeout: Optional[int] = None,
+    ) -> Any:
+        """``getUpdates``: long polling (timeout 0-25 s, limit 1-100).
+
+        Note: unlike Telegram, pass the ``update_id`` of the *last processed*
+        update as ``offset`` (not +1). ``offset=-1`` clears the queue and returns
+        :class:`ClearedUpdates`.
+        """
+        params = {"offset": offset, "limit": limit, "timeout": timeout}
+        http_timeout = self.timeout + (timeout or 0)
+
+        def parse(result: Any) -> Any:
+            if isinstance(result, dict):
+                return ClearedUpdates.from_dict(result, bot=self)
+            return [Update.from_dict(item, bot=self) for item in (result or [])]
+
+        return self._call("getUpdates", params, parser=parse, timeout=http_timeout)
+
+    def set_webhook(self, url: str, secret_token: Optional[str] = None) -> Any:
+        """``setWebhook``: POST every new update to ``url``. Empty url removes it."""
+        return self._call("setWebhook", {"url": url, "secret_token": secret_token}, parser=self._bind(WebhookInfo))
+
+    def delete_webhook(self) -> Any:
+        """``deleteWebhook``."""
+        return self._call("deleteWebhook", parser=bool)
+
+    def get_webhook_info(self) -> Any:
+        """``getWebhookInfo``."""
+        return self._call("getWebhookInfo", parser=self._bind(WebhookInfo))
+
+    # ------------------------------------------------------------------
+    # 🔘 buttons
+    # ------------------------------------------------------------------
+    def answer_callback_query(
+        self,
+        callback_query_id: Union[str, int],
+        text: Optional[str] = None,
+        show_alert: Optional[bool] = None,
+    ) -> Any:
+        """``answerCallbackQuery``: notify the user who pressed a button (text ≤200)."""
+        params = {"callback_query_id": str(callback_query_id), "text": text, "show_alert": show_alert or None}
+        return self._call("answerCallbackQuery", params, parser=lambda r: bool((r or {}).get("answered", r)))
+
+    # ------------------------------------------------------------------
+    # 👥 chats & members
+    # ------------------------------------------------------------------
+    def get_chat(self, chat_id: int) -> Any:
+        """``getChat``. Returns :class:`Chat`."""
+        return self._call("getChat", {"chat_id": chat_id}, parser=self._bind(Chat))
+
+    def ban_chat_member(self, chat_id: int, user_id: int) -> Any:
+        """``banChatMember`` (needs ``can_restrict_members``)."""
+        return self._call("banChatMember", {"chat_id": chat_id, "user_id": user_id}, parser=self._bind(BanResult))
+
+    def unban_chat_member(self, chat_id: int, user_id: int) -> Any:
+        """``unbanChatMember`` (needs ``can_restrict_members``)."""
+        return self._call("unbanChatMember", {"chat_id": chat_id, "user_id": user_id}, parser=self._bind(BanResult))
+
+    def promote_chat_member(
+        self,
+        chat_id: int,
+        user_id: int,
+        *,
+        can_change_info: Optional[bool] = None,
+        can_delete_messages: Optional[bool] = None,
+        can_pin_messages: Optional[bool] = None,
+        can_invite_users: Optional[bool] = None,
+        can_restrict_members: Optional[bool] = None,
+        can_promote_members: Optional[bool] = None,
+        moderator: Optional[bool] = None,
+    ) -> Any:
+        """``promoteChatMember``: promote, edit rights or demote (all ``can_*`` False)."""
+        params = {
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "can_change_info": can_change_info,
+            "can_delete_messages": can_delete_messages,
+            "can_pin_messages": can_pin_messages,
+            "can_invite_users": can_invite_users,
+            "can_restrict_members": can_restrict_members,
+            "can_promote_members": can_promote_members,
+            "moderator": moderator,
+        }
+        return self._call("promoteChatMember", params, parser=self._bind(PromoteResult))
+
+    def demote_chat_member(self, chat_id: int, user_id: int) -> Any:
+        """Shortcut: remove admin rights (``promoteChatMember`` with ``moderator=false``)."""
+        return self.promote_chat_member(chat_id, user_id, moderator=False)
+
+    def restrict_chat_member(
+        self,
+        chat_id: int,
+        user_id: int,
+        mute: bool = True,
+        until: Union[int, _dt.datetime, _dt.timedelta, None] = None,
+    ) -> Any:
+        """``restrictChatMember``: mute (optionally ``until`` a time) or unmute."""
+        params = {"chat_id": chat_id, "user_id": user_id, "mute": mute, "until": _to_unix(until)}
+        return self._call("restrictChatMember", params, parser=self._bind(RestrictResult))
+
+    # ------------------------------------------------------------------
+    # ⌨️ commands
+    # ------------------------------------------------------------------
+    def set_my_commands(self, commands: Iterable[Union[BotCommand, Dict[str, str], Tuple[str, str]]]) -> Any:
+        """``setMyCommands``: replace the whole command list (max 20)."""
+        items: List[Dict[str, str]] = []
+        for c in commands:
+            if isinstance(c, BotCommand):
+                items.append({"command": c.command, "description": c.description})
+            elif isinstance(c, tuple):
+                items.append({"command": c[0], "description": c[1]})
+            else:
+                items.append({"command": c["command"], "description": c["description"]})
+        return self._call("setMyCommands", {"commands": items}, parser=bool)
+
+    def get_my_commands(self) -> Any:
+        """``getMyCommands``. Returns a list of :class:`BotCommand`."""
+        return self._call("getMyCommands", parser=self._bind_list(BotCommand))
+
+    def delete_my_commands(self) -> Any:
+        """``deleteMyCommands``."""
+        return self._call("deleteMyCommands", parser=bool)
