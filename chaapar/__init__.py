@@ -5,7 +5,7 @@
 """
 from . import exceptions, types
 from .client import AsyncBot, BaseBot, Bot
-from .dispatcher import BaseMiddleware, Dispatcher, Router
+from .dispatcher import BaseMiddleware, Dispatcher, Router, ThrottlingMiddleware
 from .filters import F
 from .utils import InlineKeyboardBuilder, ReplyKeyboardBuilder
 
@@ -13,7 +13,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Bot", "AsyncBot", "BaseBot",
-    "Dispatcher", "Router", "BaseMiddleware", "F",
+    "Dispatcher", "Router", "BaseMiddleware", "ThrottlingMiddleware", "F",
     "InlineKeyboardBuilder", "ReplyKeyboardBuilder",
     "types", "exceptions", "__version__",
 ]

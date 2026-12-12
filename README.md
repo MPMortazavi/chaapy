@@ -262,6 +262,29 @@ async def handler(message, bot, state, config, event_from_user, event_chat): ...
 
 `SkipHandler` را raise کنید تا هندلر بعدی اجرا شود و `CancelHandler` برای توقف کامل.
 
+## ضداسپم (Throttling)
+
+بدون هیچ وابستگی اضافه:
+
+```python
+from chaapar import ThrottlingMiddleware
+
+dp.message.middleware(ThrottlingMiddleware(limit=3, period=2, notify="یواش‌تر 🙂"))
+dp.callback_query.middleware(ThrottlingMiddleware(period=1))
+
+@dp.message(Command("start"), flags={"throttling": False})      # هیچ‌وقت محدود نمی‌شود
+async def start(message): ...
+
+@dp.message(Command("search"), flags={"throttling": (1, 10)})   # ۱ بار در ۱۰ ثانیه
+async def search(message): ...
+```
+
+- `key`: `"user"` (پیش‌فرض)، `"chat"`، `"user_chat"` یا تابع دلخواه
+- `notify`: پیامی که در هر موج اسپم فقط یک بار فرستاده می‌شود (`{retry_after}` هم قبول می‌کند)
+- `on_throttled(event, data, retry_after)`: واکنش دلخواه
+- `exempt`: آیدی‌هایی که محدود نمی‌شوند، مثل ادمین‌ها
+- به callbackهای محدودشده همیشه جواب داده می‌شود تا دکمه گیر نکند
+
 ## وب‌هوک
 
 ```python

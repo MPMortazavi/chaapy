@@ -9,8 +9,10 @@ from .event import (
     SkipHandler,
 )
 from .router import Router
+from .throttling import ThrottlingMiddleware
 
 __all__ = [
     "Dispatcher", "Router", "BaseMiddleware", "ErrorEvent", "EventObserver",
     "HandlerObject", "SkipHandler", "CancelHandler", "UNHANDLED",
+    "ThrottlingMiddleware",
 ]
