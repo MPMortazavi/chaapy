@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import logging
 import os
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
@@ -30,6 +31,8 @@ from ..types import (
 )
 from ..types.input_file import InputFile, guess_image_extension, to_input_file
 from ..types.objects import ReplyMarkup
+
+logger = logging.getLogger("chaapar.bot")
 
 DEFAULT_API_URL = "https://web.chaapar.ir"
 TOKEN_RE = re.compile(r"^\d+:[0-9a-fA-F]{32}$")
@@ -77,6 +80,29 @@ def _flag(result: Any, key: str) -> bool:
     if isinstance(result, dict):
         return bool(result.get(key, True))
     return bool(result)
+
+
+def _nameless_stream(value: Any) -> bool:
+    """A binary stream (e.g. ``io.BytesIO``) without a file name that has an extension."""
+    if isinstance(value, (InputFile, str, bytes, bytearray, os.PathLike)) or not hasattr(value, "read"):
+        return False
+    name = getattr(value, "name", None)
+    return not (isinstance(name, str) and os.path.splitext(name)[1])
+
+
+def _with_retry_after(payload: Dict[str, Any], status: int, headers: Optional[Any]) -> Dict[str, Any]:
+    """A 429 without ``parameters.retry_after`` (e.g. from a proxy): use the ``Retry-After`` header."""
+    params = payload.get("parameters")
+    if headers is None or (isinstance(params, dict) and params.get("retry_after") is not None):
+        return payload
+    if str(payload.get("error_code") or status) != "429":
+        return payload
+    header = headers.get("retry-after")
+    try:
+        retry_after = float(header)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return payload
+    return {**payload, "parameters": {**(params if isinstance(params, dict) else {}), "retry_after": retry_after}}
 
 
 def _target(chat_id: Optional[int], user_id: Optional[int]) -> Dict[str, Any]:
@@ -150,11 +176,12 @@ class BaseBot:
     def prepare_data(params: Dict[str, Any]) -> Dict[str, str]:
         return {k: s for k, v in params.items() if (s := _serialize(v)) is not None}
 
-    def _process_response(self, method: str, status: int, payload: Any) -> Any:
+    def _process_response(self, method: str, status: int, payload: Any,
+                          headers: Optional[Any] = None) -> Any:
         if not isinstance(payload, dict):
             raise error_from_response(method, {"description": f"Invalid response: {payload!r}"}, status)
         if not payload.get("ok"):
-            raise error_from_response(method, payload, status)
+            raise error_from_response(method, _with_retry_after(payload, status, headers), status)
         return payload.get("result")
 
     def _call(
@@ -231,6 +258,8 @@ class BaseBot:
             raise ValueError('Parameter "photo" is required')
         params = {**_target(chat_id, user_id), "caption": caption, "reply_to": reply_to, "reply_markup": reply_markup}
         default_name = "photo.jpg"
+        if _nameless_stream(photo):
+            photo = photo.read()  # read it so the image type can be detected below
         if isinstance(photo, (bytes, bytearray)):
             # the server checks that the content matches the extension
             default_name = f"photo.{guess_image_extension(bytes(photo)) or 'jpg'}"
@@ -250,6 +279,8 @@ class BaseBot:
         """``sendDocument``: upload a file (max 25 MB, videos 100 MB)."""
         if document is None:
             raise ValueError('Parameter "document" is required')
+        if _nameless_stream(document):
+            document = document.read()  # same rules as raw bytes (needs document_name)
         if isinstance(document, (bytes, bytearray)) and not (document_name and os.path.splitext(document_name)[1]):
             raise ValueError(
                 'Sending raw bytes needs "document_name" with an extension (e.g. "report.pdf"); '
@@ -327,9 +358,32 @@ class BaseBot:
         def parse(result: Any) -> Any:
             if isinstance(result, dict):
                 return ClearedUpdates.from_dict(result, bot=self)
-            return [Update.from_dict(item, bot=self) for item in (result or [])]
+            updates = []
+            for item in result or []:
+                update = self._parse_update(item)
+                if update is not None:
+                    updates.append(update)
+            return updates
 
         return self._call("getUpdates", params, parser=parse, timeout=http_timeout)
+
+    def _parse_update(self, item: Any) -> Optional[Update]:
+        """Parse one getUpdates item without letting a malformed one break the batch.
+
+        An item that cannot be parsed but has an ``update_id`` becomes an event-less
+        :class:`Update` (raw payload kept in ``extra``), so the polling offset still
+        moves past it; items without an ``update_id`` are dropped.
+        """
+        try:
+            return Update.from_dict(item, bot=self)
+        except Exception:  # noqa: BLE001
+            update_id = item.get("update_id") if isinstance(item, dict) else None
+            logger.warning("Skipping malformed update: %r", item, exc_info=True)
+            if isinstance(update_id, bool) or not isinstance(update_id, int):
+                return None
+            update = Update(update_id=update_id).as_(self)
+            update.extra = {k: v for k, v in item.items() if k != "update_id"}
+            return update
 
     def set_webhook(self, url: str, secret_token: Optional[str] = None) -> Any:
         """``setWebhook``: POST every new update to ``url``. Empty url removes it."""

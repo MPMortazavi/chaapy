@@ -9,7 +9,7 @@ from .dispatcher import BaseMiddleware, Dispatcher, Router, ThrottlingMiddleware
 from .filters import F
 from .utils import ChatActionSender, InlineKeyboardBuilder, ReplyKeyboardBuilder
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 __all__ = [
     "Bot", "AsyncBot", "BaseBot",

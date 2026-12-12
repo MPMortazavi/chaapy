@@ -95,7 +95,10 @@ def to_input_file(value: Union[InputFile, str, "os.PathLike[str]", bytes, Binary
             )
         return FSInputFile(value)
     if isinstance(value, io.IOBase) or hasattr(value, "read"):
-        return StreamInputFile(value)  # type: ignore[arg-type]
+        name = getattr(value, "name", None)
+        if isinstance(name, str) and _has_extension(name):
+            return StreamInputFile(value)  # type: ignore[arg-type]
+        return StreamInputFile(value, filename=default_name)  # type: ignore[arg-type]
     raise TypeError(f"Unsupported file value: {type(value).__name__}")
 
 

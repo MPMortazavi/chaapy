@@ -164,8 +164,24 @@ class EventObserver:
                 injected.update(res)
         return True, injected
 
+    def _parent_middlewares(self) -> Tuple[Middleware, ...]:
+        """Inner middlewares of the parent routers (root first), as in aiogram."""
+        items: List[Middleware] = []
+        chain = getattr(self.router, "chain_head", None) or [self.router]
+        for router in reversed(chain[1:]):
+            observers = getattr(router, "observers", {})
+            parent = observers.get(self.event_name)
+            if parent is not None:
+                items.extend(parent.middleware)
+        return tuple(items)
+
     async def trigger(self, event: Any, data: Dict[str, Any]) -> Any:
-        """Run the first handler whose filters pass (inner middlewares included)."""
+        """Run the first handler whose filters pass (inner middlewares included).
+
+        Inner middlewares registered on parent routers (e.g. ``dp.message.middleware``)
+        also wrap the handlers of their sub-routers.
+        """
+        parent_mws: Optional[Tuple[Middleware, ...]] = None
         for handler in self.handlers:
             ok, injected = await handler.check(event, data)
             if not ok:
@@ -175,8 +191,10 @@ class EventObserver:
             async def call(ev: Any, d: Dict[str, Any], _h: HandlerObject = handler) -> Any:
                 return await _h.call(ev, d)
 
+            if parent_mws is None:
+                parent_mws = self._parent_middlewares()
             try:
-                return await self.middleware.wrap(call)(event, handler_data)
+                return await self.middleware.wrap(call, parent_mws)(event, handler_data)
             except SkipHandler:
                 continue
         return UNHANDLED

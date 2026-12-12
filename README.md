@@ -13,7 +13,7 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 🧱 میدل‌ویر داخلی و بیرونی، هندلر خطا، هوک startup/shutdown
 - 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۶۹ تست، پایتون ۳.۱۰ تا ۳.۱۴
+- 🧪 ۱۳۱ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
@@ -205,6 +205,8 @@ await message.answer("...", reply_markup=rk.as_markup(one_time_keyboard=True))
 ## FSM
 
 ```python
+from chaapar import F
+from chaapar.filters import Command
 from chaapar.fsm import State, StatesGroup, FSMContext
 
 class Form(StatesGroup):
@@ -237,6 +239,7 @@ pip install "chaapar-bot[redis]"
 ```
 
 ```python
+from chaapar import Dispatcher
 from chaapar.fsm import RedisStorage
 
 dp = Dispatcher(storage=RedisStorage.from_url("redis://localhost:6379/0", state_ttl=86400))
@@ -247,22 +250,28 @@ dp = Dispatcher(storage=RedisStorage.from_url("redis://localhost:6379/0", state_
 ## روترها، میدل‌ویر، خطا، تزریق وابستگی
 
 ```python
-from chaapar import Router, BaseMiddleware
+from chaapar import F, Router, BaseMiddleware
 from chaapar.filters import ExceptionTypeFilter
 from chaapar.exceptions import Forbidden
 
+ADMINS = [111, 222]
 admin = Router(name="admin")
-admin.message.filter(F.from_user.id.in_(ADMINS))   # فیلتر روی کل روتر
+admin.message.filter(F.from_user.id.in_(ADMINS))   # فیلتر روی کل روتر (و زیرروترهایش)
 dp.include_router(admin)
 
-class Throttle(BaseMiddleware):
+class DbMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         data["db"] = my_db                          # به هندلرها تزریق می‌شود
         return await handler(event, data)
 
-dp.message.outer_middleware(Throttle())   # قبل از فیلترها
-dp.message.middleware(...)                # بعد از فیلترها، دور هندلر
-dp.update.outer_middleware(...)           # دور هر آپدیت
+class LogMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        print("handling", type(event).__name__)
+        return await handler(event, data)
+
+dp.message.outer_middleware(DbMiddleware())   # قبل از فیلترها (برای همهٔ روترهای زیرمجموعه)
+dp.message.middleware(LogMiddleware())        # بعد از فیلترها، دور هندلر (زیرروترها هم)
+dp.update.outer_middleware(LogMiddleware())   # دور هر آپدیت
 
 @dp.errors(ExceptionTypeFilter(Forbidden))
 async def on_forbidden(event, exception):
@@ -280,6 +289,7 @@ async def handler(message, bot, state, config, event_from_user, event_chat): ...
 
 ```python
 from chaapar import ChatActionSender
+from chaapar.filters import Command
 
 @dp.message(Command("ask"))
 async def ask(message):
@@ -296,6 +306,7 @@ async def ask(message):
 
 ```python
 from chaapar import ThrottlingMiddleware
+from chaapar.filters import Command
 
 dp.message.middleware(ThrottlingMiddleware(limit=3, period=2, notify="یواش‌تر 🙂"))
 dp.callback_query.middleware(ThrottlingMiddleware(period=1))

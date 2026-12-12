@@ -182,14 +182,21 @@ class MagicFilter:
     __hash__ = object.__hash__
 
     # logic -------------------------------------------------------------------
+    def _needs_combinator(self, other: Any) -> bool:
+        # class-based / async filters, or an ``.as_()`` alias on either side: the
+        # value-level combination would lose the injected value (``match=True``)
+        if isinstance(other, MagicFilter):
+            return bool(self._alias or other._alias)
+        return callable(other)
+
     def __and__(self, other: Any) -> Any:
-        if not isinstance(other, MagicFilter) and callable(other):
+        if self._needs_combinator(other):
             from .base import and_f  # class-based / async filters
             return and_f(self, other)
         return self._extend(_Combine("and", other))
 
     def __or__(self, other: Any) -> Any:
-        if not isinstance(other, MagicFilter) and callable(other):
+        if self._needs_combinator(other):
             from .base import or_f
             return or_f(self, other)
         return self._extend(_Combine("or", other))

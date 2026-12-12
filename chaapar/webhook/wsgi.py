@@ -35,15 +35,19 @@ def make_wsgi_app(
 ) -> Callable[..., Iterable[bytes]]:
     executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="chaapar-webhook")
     prepared = threading.Event()
+    prepare_lock = threading.Lock()
 
     def process(payload: Any) -> None:
         try:
             if not prepared.is_set():
-                prepared.set()
-                try:
-                    asyncio.run(dispatcher.prepare(bot))
-                except Exception:  # noqa: BLE001
-                    logger.warning("getMe failed; @mention checks are disabled")
+                # other workers wait for getMe instead of running without bot_username
+                with prepare_lock:
+                    if not prepared.is_set():
+                        try:
+                            asyncio.run(dispatcher.prepare(bot))
+                        except Exception:  # noqa: BLE001
+                            logger.warning("getMe failed; @mention checks are disabled")
+                        prepared.set()
             asyncio.run(dispatcher.feed_update(bot, payload, **kwargs))
         except Exception:  # noqa: BLE001
             logger.exception("Error while processing webhook update")
@@ -55,7 +59,12 @@ def make_wsgi_app(
         if environ.get("REQUEST_METHOD") != "POST":
             start_response("405 Method Not Allowed", [("Content-Type", "text/plain")])
             return [b"method not allowed"]
-        headers = {"X-Chaapar-Secret": environ.get("HTTP_X_CHAAPAR_SECRET", "")}
+        received = environ.get("HTTP_X_CHAAPAR_SECRET", "")
+        try:  # PEP 3333: header values are latin-1 decoded; the server sends UTF-8
+            received = received.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            pass
+        headers = {"X-Chaapar-Secret": received}
         if not dispatcher.check_webhook_secret(headers, secret_token):
             start_response("401 Unauthorized", [("Content-Type", "text/plain")])
             return [b"unauthorized"]
@@ -67,6 +76,8 @@ def make_wsgi_app(
         try:
             payload = json.loads(body or b"{}")
         except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
             start_response("400 Bad Request", [("Content-Type", "text/plain")])
             return [b"bad json"]
         executor.submit(process, payload)

@@ -75,6 +75,12 @@ class _StatesGroupMeta(type):
         cls.__states__ = tuple(states)
         cls.__children__ = tuple(children)
         cls.__group_name__ = prefix
+        cls.__explicit_group_name__ = "__group_name__" in namespace
+        # nested groups are named after their parent ("Parent.Child:state", as in
+        # aiogram), so two parents can each have a child group with the same name
+        for child in children:
+            if not getattr(child, "__explicit_group_name__", False):
+                _rename_group(child, f"{prefix}.{child.__name__}")
         return cls
 
     @property
@@ -99,6 +105,15 @@ class _StatesGroupMeta(type):
     def __call__(cls, event: Any, raw_state: Optional[str] = None, **data: Any) -> bool:  # type: ignore[override]
         """A StatesGroup can be used as a filter: matches any of its states."""
         return raw_state in cls.__all_states_names__
+
+
+def _rename_group(group: type, name: str) -> None:
+    group.__group_name__ = name  # type: ignore[attr-defined]
+    for state in group.__states__:  # type: ignore[attr-defined]
+        state._bind(group, name)
+    for child in group.__children__:  # type: ignore[attr-defined]
+        if not getattr(child, "__explicit_group_name__", False):
+            _rename_group(child, f"{name}.{child.__name__}")
 
 
 class StatesGroup(metaclass=_StatesGroupMeta):

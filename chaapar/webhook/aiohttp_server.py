@@ -57,6 +57,8 @@ class SimpleRequestHandler:
         try:
             payload = await request.json()
         except Exception:  # noqa: BLE001
+            payload = None
+        if not isinstance(payload, dict):
             return web.Response(status=400, text="bad json")
         coro = self._process(payload)
         if self.handle_in_background:

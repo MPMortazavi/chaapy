@@ -62,21 +62,49 @@ class Router:
             out.extend(r.chain_tail)
         return out
 
+    @property
+    def chain_head(self) -> List["Router"]:
+        """This router and its parents, nearest first."""
+        out: List[Router] = []
+        router: Optional[Router] = self
+        while router is not None:
+            out.append(router)
+            router = router.parent_router
+        return out
+
     # propagation ------------------------------------------------------------
     async def propagate_event(self, event_type: str, event: Any, data: Dict[str, Any]) -> Any:
-        observer = self.observers.get(event_type)
-        if observer is not None and (observer.handlers or len(observer.outer_middleware)):
-            async def process(ev: Any, d: Dict[str, Any]) -> Any:
-                ok, injected = await observer.check_root_filters(ev, d)
-                if not ok:
-                    return UNHANDLED
-                return await observer.trigger(ev, {**d, **injected, "event_router": self})
+        """Run this router's handlers, then its sub-routers.
 
-            result = await observer.outer_middleware.wrap(process)(event, data)
-            if result is not UNHANDLED:
-                return result
+        aiogram semantics: outer middlewares wrap the whole subtree (this router and
+        its sub-routers), and when the router-level filters (``observer.filter``)
+        reject the event, the sub-routers are skipped too.
+        """
+        observer = self.observers.get(event_type)
+
+        async def process(ev: Any, d: Dict[str, Any]) -> Any:
+            return await self._propagate_event(observer, event_type, ev, d)
+
+        if observer is not None and len(observer.outer_middleware):
+            return await observer.outer_middleware.wrap(process)(event, data)
+        return await process(event, data)
+
+    async def _propagate_event(self, observer: Optional[EventObserver], event_type: str,
+                               event: Any, data: Dict[str, Any]) -> Any:
+        if observer is not None:
+            ok, injected = await observer.check_root_filters(event, data)
+            if not ok:
+                return UNHANDLED
+            if injected:
+                data = {**data, **injected}
+            if observer.handlers:
+                result = await observer.trigger(event, {**data, "event_router": self})
+                if result is not UNHANDLED:
+                    return result
         for sub in self.sub_routers:
-            result = await sub.propagate_event(event_type, event, data)
+            # each sub-router gets its own copy: values its middlewares write into
+            # ``data`` must not leak into its sibling routers
+            result = await sub.propagate_event(event_type, event, dict(data))
             if result is not UNHANDLED:
                 return result
         return UNHANDLED

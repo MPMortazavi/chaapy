@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import tempfile
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -121,10 +122,21 @@ class JSONFileStorage(MemoryStorage):
             "states": {str(k): v for k, v in self._states.items()},
             "data": {str(k): v for k, v in self._data.items()},
         }
-        tmp = f"{self.path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        text = json.dumps(payload, ensure_ascii=False)
+        # unique temp file in the same directory: atomic replace, and two storages
+        # (or processes) on the same path never write into each other's temp file
+        directory = os.path.dirname(os.path.abspath(self.path))
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(self.path) + ".", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def set_state(self, key: StorageKey, state: Optional[str]) -> None:
         with self._lock:
@@ -132,6 +144,10 @@ class JSONFileStorage(MemoryStorage):
             self._save()
 
     def set_data(self, key: StorageKey, data: Dict[str, Any]) -> None:
+        # Round-trip through JSON *before* touching the stored data: non-serialisable
+        # values raise here instead of poisoning every later save, and the data in
+        # memory is exactly what a restart will load (e.g. int keys become str).
+        data = json.loads(json.dumps(data, ensure_ascii=False)) if data else data
         with self._lock:
             super().set_data(key, data)
             self._save()

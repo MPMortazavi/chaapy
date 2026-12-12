@@ -156,7 +156,10 @@ class Dispatcher(Router):
             return UNHANDLED
         except Exception as exc:  # noqa: BLE001
             err = ErrorEvent(update=update, exception=exc)
-            handled = await self.propagate_event("errors", err, {**data, "exception": exc})
+            try:
+                handled = await self.propagate_event("errors", err, {**data, "exception": exc})
+            except CancelHandler:  # an error handler/middleware dropped the event
+                return UNHANDLED
             if handled is UNHANDLED:
                 raise
             return handled
@@ -177,7 +180,12 @@ class Dispatcher(Router):
             if k.lower() == "x-chaapar-secret":
                 received = v
                 break
-        return received is not None and hmac.compare_digest(str(received), secret_token)
+        if received is None:
+            return False
+        # compare bytes: compare_digest() raises TypeError for non-ASCII str
+        return hmac.compare_digest(
+            str(received).encode("utf-8", "surrogatepass"), str(secret_token).encode("utf-8", "surrogatepass")
+        )
 
     async def feed_webhook_update(
         self,
@@ -226,10 +234,12 @@ class Dispatcher(Router):
         self._stop_event = asyncio.Event()
         self._loop = asyncio.get_running_loop()
         workflow = {**self.workflow_data, **kwargs}
+        started = False  # shutdown hooks run only if startup hooks ran
         try:
             for b in bots:
                 me = await self.prepare(b)
                 logger.info("Start polling for bot @%s (id=%s)", getattr(me, "username", "?"), b.id)
+            started = True
             await self.emit_startup({**workflow, "bots": bots, "bot": bots[0], "dispatcher": self})
             pollers = [
                 asyncio.create_task(self._poll_async(b, polling_timeout, limit, handle_as_tasks, skip_updates, kwargs))
@@ -246,7 +256,8 @@ class Dispatcher(Router):
                     raise t.exception()  # type: ignore[misc]
         finally:
             try:
-                await self.emit_shutdown({**workflow, "bots": bots, "bot": bots[0], "dispatcher": self})
+                if started:
+                    await self.emit_shutdown({**workflow, "bots": bots, "bot": bots[0], "dispatcher": self})
             finally:
                 self._running = False
                 if close_bot_session:
@@ -364,10 +375,12 @@ class Dispatcher(Router):
         loop = asyncio.new_event_loop()
         workflow = {**self.workflow_data, **kwargs}
         executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="chaapar") if workers > 1 else None
+        started = False  # shutdown hooks run only if startup hooks ran
         try:
             me = bot.get_me()
             self._me[bot.id] = me
             logger.info("Start polling for bot @%s (id=%s)", getattr(me, "username", "?"), bot.id)
+            started = True
             loop.run_until_complete(self.emit_startup({**workflow, "bots": (bot,), "bot": bot, "dispatcher": self}))
             offset: Optional[int] = None
             if skip_updates:
@@ -405,9 +418,10 @@ class Dispatcher(Router):
             if executor is not None:
                 executor.shutdown(wait=True)
             try:
-                loop.run_until_complete(
-                    self.emit_shutdown({**workflow, "bots": (bot,), "bot": bot, "dispatcher": self})
-                )
+                if started:
+                    loop.run_until_complete(
+                        self.emit_shutdown({**workflow, "bots": (bot,), "bot": bot, "dispatcher": self})
+                    )
             finally:
                 loop.close()
                 if close_bot_session:

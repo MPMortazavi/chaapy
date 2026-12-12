@@ -6,6 +6,7 @@ it returns a ``dict``, those values are injected into the handler's arguments.
 """
 from __future__ import annotations
 
+import functools
 import inspect
 import re
 from dataclasses import dataclass, field, replace
@@ -61,7 +62,12 @@ _SIG_CACHE: Dict[Any, Optional[frozenset]] = {}
 
 
 def _signature_params(func: Callable[..., Any]) -> Optional[frozenset]:
-    key = func if inspect.isfunction(func) or inspect.ismethod(func) else type(func)
+    # Callable *instances* share their class' signature, so the class is the cache
+    # key. functools.partial objects and classes do not: each one has its own.
+    if inspect.isroutine(func) or isinstance(func, (functools.partial, type)):
+        key = func
+    else:
+        key = type(func)
     try:
         return _SIG_CACHE[key]
     except (KeyError, TypeError):

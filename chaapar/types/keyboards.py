@@ -60,6 +60,11 @@ class ReplyKeyboardMarkup(ChaaparObject):
     selective: Optional[bool] = None
     input_field_placeholder: Optional[str] = None
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        # ``keyboard=[["Yes", "No"]]`` must still be sent as {"text": ...} objects
+        self.keyboard = self._convert({"keyboard": self.keyboard})["keyboard"]
+
     @classmethod
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
         rows = data.get("keyboard") or []

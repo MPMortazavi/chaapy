@@ -7,7 +7,7 @@ import time
 from collections import deque
 from typing import Any, Awaitable, Callable, Deque, Dict, Hashable, Optional, Union
 
-from .event import UNHANDLED, BaseMiddleware
+from .event import BaseMiddleware, CancelHandler
 
 OnThrottled = Callable[[Any, Dict[str, Any], float], Any]
 
@@ -120,7 +120,9 @@ class ThrottlingMiddleware(BaseMiddleware):
         if not retry_after:
             return await handler(event, data)
         await self._react(key, event, data, retry_after)
-        return UNHANDLED
+        # drop the event completely: returning UNHANDLED would let it fall through
+        # to the handlers of the next routers
+        raise CancelHandler
 
     async def _react(self, key: Hashable, event: Any, data: Dict[str, Any], retry_after: float) -> None:
         if self.on_throttled is not None:

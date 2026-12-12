@@ -16,6 +16,8 @@ import types as _types
 import typing
 from typing import Any, ClassVar, Dict, Optional, Type, TypeVar
 
+from .base import Filter
+
 T = TypeVar("T", bound="CallbackData")
 
 MAX_BYTES = 64
@@ -95,7 +97,7 @@ def _cast(raw: str, tp: Any) -> Any:
     return raw
 
 
-class CallbackDataFilter:
+class CallbackDataFilter(Filter):
     """Matches callback queries whose data unpacks into ``cls`` (and meets conditions).
 
     Injects ``callback_data`` into the handler.
@@ -105,7 +107,7 @@ class CallbackDataFilter:
         self.cls = cls
         self.conditions = conditions
 
-    def __call__(self, event: Any) -> Any:
+    def __call__(self, event: Any, **data: Any) -> Any:  # type: ignore[override]
         data = getattr(event, "data", None)
         if not isinstance(data, str):
             return False

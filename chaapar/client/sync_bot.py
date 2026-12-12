@@ -70,7 +70,7 @@ class Bot(BaseBot):
                     payload = response.json()
                 except ValueError:
                     payload = {"ok": False, "error_code": response.status_code, "description": response.text[:200]}
-                result = self._process_response(method, response.status_code, payload)
+                result = self._process_response(method, response.status_code, payload, response.headers)
             except TooManyRequests as e:
                 if not self.retry_on_rate_limit or attempt > self.max_retries or e.retry_after > self.max_retry_after:
                     raise

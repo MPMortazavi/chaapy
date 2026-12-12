@@ -5,6 +5,7 @@ subclass of :class:`ChaaparAPIError` based on its ``error_code``.
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Type
 
 
@@ -29,7 +30,7 @@ class ChaaparAPIError(ChaaparError):
         self.method = method
         self.error_code = error_code
         self.description = description
-        self.parameters: Dict[str, Any] = parameters or {}
+        self.parameters: Dict[str, Any] = parameters if isinstance(parameters, dict) else {}
         super().__init__(f"[{error_code}] {method}: {description}")
 
 
@@ -71,9 +72,9 @@ class TooManyRequests(ChaaparAPIError):
 
     @property
     def retry_after(self) -> int:
-        try:
-            return int(self.parameters.get("retry_after", 1))
-        except (TypeError, ValueError):
+        try:  # "14", 14 or 14.5 -> wait at least that long (rounded up)
+            return max(0, math.ceil(float(self.parameters.get("retry_after", 1))))
+        except (TypeError, ValueError, OverflowError):
             return 1
 
     @property
@@ -104,7 +105,10 @@ _ERRORS: Dict[int, Type[ChaaparAPIError]] = {
 
 
 def error_from_response(method: str, payload: Dict[str, Any], status: int = 0) -> ChaaparAPIError:
-    code = int(payload.get("error_code") or status or 0)
+    try:
+        code = int(payload.get("error_code") or status or 0)
+    except (TypeError, ValueError):
+        code = int(status or 0)
     cls = _ERRORS.get(code, ChaaparAPIError)
     return cls(
         method=method,
