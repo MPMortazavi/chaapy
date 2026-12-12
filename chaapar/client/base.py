@@ -72,6 +72,12 @@ def _to_unix(value: Union[int, float, _dt.datetime, _dt.timedelta, None]) -> Opt
     return int(value)
 
 
+def _flag(result: Any, key: str) -> bool:
+    if isinstance(result, dict):
+        return bool(result.get(key, True))
+    return bool(result)
+
+
 def _target(chat_id: Optional[int], user_id: Optional[int]) -> Dict[str, Any]:
     if chat_id is None and user_id is None:
         raise ValueError('Either "chat_id" or "user_id" is required')
@@ -167,10 +173,11 @@ class BaseBot:
         return {name: to_input_file(value, default).as_tuple() for name, (value, default) in files.items()}
 
     def _bind(self, cls: Any) -> Callable[[Any], Any]:
-        return lambda data: cls.from_dict(data, bot=self)
+        # tolerate unexpected shapes (e.g. a bare ``true``) instead of crashing
+        return lambda data: cls.from_dict(data, bot=self) if isinstance(data, dict) else data
 
     def _bind_list(self, cls: Any) -> Callable[[Any], Any]:
-        return lambda data: [cls.from_dict(item, bot=self) for item in (data or [])]
+        return lambda data: [cls.from_dict(item, bot=self) if isinstance(item, dict) else item for item in (data or [])]
 
     def call(self, method: str, **params: Any) -> Any:
         """Call any API method by name and get the raw ``result``.
@@ -287,7 +294,7 @@ class BaseBot:
     def delete_message(self, chat_id: int, message_id: int) -> Any:
         """``deleteMessage``. Returns ``True`` when deleted."""
         params = {"chat_id": chat_id, "message_id": message_id}
-        return self._call("deleteMessage", params, parser=lambda r: bool((r or {}).get("deleted", r)))
+        return self._call("deleteMessage", params, parser=lambda r: _flag(r, "deleted"))
 
     # ------------------------------------------------------------------
     # 📥 updates & webhook
@@ -337,7 +344,7 @@ class BaseBot:
     ) -> Any:
         """``answerCallbackQuery``: notify the user who pressed a button (text ≤200)."""
         params = {"callback_query_id": str(callback_query_id), "text": text, "show_alert": show_alert or None}
-        return self._call("answerCallbackQuery", params, parser=lambda r: bool((r or {}).get("answered", r)))
+        return self._call("answerCallbackQuery", params, parser=lambda r: _flag(r, "answered"))
 
     # ------------------------------------------------------------------
     # 👥 chats & members

@@ -265,7 +265,8 @@ class Dispatcher(Router):
                 offset = cleared.resume_from
         tasks: Set[asyncio.Task] = set()
         backoff = 1.0
-        while True:
+        while self._stop_event is None or not self._stop_event.is_set():
+            await asyncio.sleep(0)  # always yield to the loop (handlers, stop requests)
             try:
                 updates = await bot.get_updates(offset=offset, limit=limit, timeout=timeout)  # type: ignore[misc]
                 backoff = 1.0
