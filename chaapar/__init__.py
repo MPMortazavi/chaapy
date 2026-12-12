@@ -1,7 +1,19 @@
-"""chaapar-bot: sync & async framework for the Chaapar messenger Bot API."""
+"""chaapar-bot: sync & async framework for the Chaapar messenger Bot API.
+
+>>> from chaapar import AsyncBot, Dispatcher, F
+>>> from chaapar.filters import Command
+"""
 from . import exceptions, types
 from .client import AsyncBot, BaseBot, Bot
+from .dispatcher import BaseMiddleware, Dispatcher, Router
+from .filters import F
+from .utils import InlineKeyboardBuilder, ReplyKeyboardBuilder
 
 __version__ = "0.1.0"
 
-__all__ = ["Bot", "AsyncBot", "BaseBot", "types", "exceptions", "__version__"]
+__all__ = [
+    "Bot", "AsyncBot", "BaseBot",
+    "Dispatcher", "Router", "BaseMiddleware", "F",
+    "InlineKeyboardBuilder", "ReplyKeyboardBuilder",
+    "types", "exceptions", "__version__",
+]
