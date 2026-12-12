@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- New `chaapar.testing` toolkit for testing bots offline, without a token or network (no new dependencies; pytest is not needed to import it)
+  - `MockBot` / `AsyncMockBot`: real `Bot` / `AsyncBot` subclasses that record every API call (`calls`, `calls_of()`, `last_call()`, `last_message`) and answer with the documented result shapes (incrementing `message_id`, configurable `getMe`, webhook and command list kept in memory)
+  - `queue_response()`, `queue_error()` and `set_response()` to fake results and server errors (e.g. 403, 429); queued 429s are raised by default, or retried without sleeping with `retry_on_rate_limit=True`
+  - Server-like `BadRequest` for documented limits (empty or > 4000 char text, callback answer > 200, bad chat action / ttl, invalid command list); `validate=False` turns it off, `minimal_results=True` returns exactly the documented fields
+  - `UpdateFactory`: text, command, photo, document, location, edited message and callback query updates for private chats or groups, with configurable user/chat ids
+  - `BotTester` / `AsyncBotTester`: feed updates through a `Dispatcher` (middlewares, filters, FSM, error handlers) with `send_text()`, `send_command()`, `send_callback()`, `press_button()`... and inspect the `FeedResult` (`text`, `messages`, `calls`, `callback_answer`, `handled`) and the FSM (`get_state()`, `get_data()`, `set_state()`)
+  - Optional pytest fixtures in `chaapar.testing.pytest_plugin` (`pytest_plugins = ["chaapar.testing.pytest_plugin"]`)
+- README section «تست کردن ربات»
+
 ## 0.2.3 — 2026-12-13
 
 Bug fixes from two full code reviews.

@@ -1,0 +1,500 @@
+"""Offline bots for tests: :class:`MockBot` (sync) and :class:`AsyncMockBot` (async).
+
+They are real :class:`~chaapar.Bot` / :class:`~chaapar.AsyncBot` subclasses whose
+``_call`` never touches the network: every API call is recorded in
+:attr:`MockBotMixin.calls` and answered with the shape documented by the Chaapar
+Bot API (or with a response / error you queued).
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+import threading
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Deque, Dict, List, Optional, Tuple
+
+from ..client.async_bot import AsyncBot
+from ..client.base import FileValue, Parser, _plain
+from ..client.sync_bot import Bot
+from ..exceptions import _ERRORS, ChaaparAPIError, TooManyRequests, error_from_response
+from ..types import ChatAction, Message
+
+DEFAULT_BOT_ID = 123456
+_SECRET = "0" * 32
+
+# methods whose call creates (or edits) a message shown in a chat
+MESSAGE_METHODS = ("sendMessage", "sendPhoto", "sendDocument", "forwardMessage", "editMessage")
+
+_COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_RIGHTS = ("can_change_info", "can_delete_messages", "can_pin_messages", "can_invite_users",
+           "can_restrict_members", "can_promote_members")
+
+
+@dataclass
+class CallRecord:
+    """One API call made by a mock bot.
+
+    :ivar method: API method name as called (e.g. ``"sendMessage"``).
+    :ivar params: parameters with ``None`` dropped and objects (keyboards...) as plain
+        dicts/lists, e.g. ``params["reply_markup"]["inline_keyboard"]``.
+    :ivar files: uploaded files: ``{"photo": (filename, bytes, mime)}``.
+    :ivar result: the raw ``result`` returned (``None`` when the call raised).
+    :ivar error: the exception raised by the call, if any.
+    """
+
+    method: str
+    params: Dict[str, Any] = field(default_factory=dict)
+    files: Dict[str, Tuple[str, bytes, str]] = field(default_factory=dict)
+    result: Any = None
+    error: Optional[BaseException] = None
+    _bot: Any = field(default=None, repr=False, compare=False)
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    @property
+    def text(self) -> Optional[str]:
+        """``text`` of sendMessage/editMessage or ``caption`` of sendPhoto/sendDocument."""
+        value = self.params.get("text", self.params.get("caption"))
+        return None if value is None else str(value)
+
+    @property
+    def chat_id(self) -> Optional[int]:
+        value = self.params.get("chat_id", self.params.get("user_id"))
+        return None if value is None else int(value)
+
+    @property
+    def reply_markup(self) -> Optional[Dict[str, Any]]:
+        markup = self.params.get("reply_markup")
+        return markup if isinstance(markup, dict) else None
+
+    @property
+    def message(self) -> Optional[Message]:
+        """The message this call created/edited, built from the request and the result.
+
+        ``None`` for other methods and for failed calls. The message is bound to the
+        bot, so shortcuts such as ``.edit_text()`` work.
+        """
+        if self.error is not None or _norm(self.method) not in _MESSAGE_METHODS_NORM:
+            return None
+        result = self.result if isinstance(self.result, dict) else {}
+        message_id = result.get("message_id")
+        if message_id is None and _norm(self.method) == "editmessage":
+            message_id = self.params.get("message_id")  # the edited message keeps its id
+        chat_id = result.get("chat_id", self.chat_id)
+        if message_id is None or chat_id is None:
+            return None
+        data: Dict[str, Any] = {"message_id": message_id, "chat": {"id": chat_id}}
+        if _norm(self.method) == "forwardmessage":
+            data["forward_from"] = {"chat_id": self.params.get("from_chat_id"),
+                                    "message_id": self.params.get("message_id")}
+        else:
+            data["text"] = self.text
+            data["reply_to"] = self.params.get("reply_to")
+            data["reply_markup"] = self.reply_markup
+        for key in ("date", "photo", "document", "document_name", "edited_at"):
+            if result.get(key) is not None:
+                data[key] = result[key]
+        if "document_name" not in data and self.params.get("document_name") is not None:
+            data["document_name"] = self.params["document_name"]
+        return Message.from_dict(data, bot=self._bot)
+
+    def inline_buttons(self) -> List[Dict[str, Any]]:
+        """All inline buttons of ``reply_markup`` (flattened, as dicts)."""
+        markup = self.reply_markup or {}
+        rows = markup.get("inline_keyboard") or []
+        return [b for row in rows if isinstance(row, list) for b in row if isinstance(b, dict)]
+
+
+_MESSAGE_METHODS_NORM = {m.lower() for m in MESSAGE_METHODS}
+
+
+def _norm(method: str) -> str:
+    return str(method).lower()
+
+
+def _plain_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key, value in (params or {}).items():
+        if value is None:
+            continue
+        value = _plain(value)
+        if key == "reply_markup" and isinstance(value, str):
+            try:  # a raw JSON string is allowed by the API
+                value = json.loads(value)
+            except ValueError:
+                pass
+        out[key] = value
+    return out
+
+
+def _bad(method: str, description: str, code: int = 400, **parameters: Any) -> ChaaparAPIError:
+    payload: Dict[str, Any] = {"error_code": code, "description": description}
+    if parameters:
+        payload["parameters"] = parameters
+    return error_from_response(method, payload, code)
+
+
+def _now() -> int:
+    return int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+
+
+def _server_time(seconds_from_now: int = 0) -> str:
+    moment = _dt.datetime.now() + _dt.timedelta(seconds=seconds_from_now)
+    return moment.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+class MockBotMixin:
+    """Recording, queued responses and documented default results (shared by both mocks).
+
+    :param bot_id: bot id (also used to build a valid fake token).
+    :param username: ``getMe`` username.
+    :param name: ``getMe`` name.
+    :param validate: answer like the server with ``BadRequest`` for documented limits
+        (empty/too long text, caption > 4000, callback answer > 200, unknown chat
+        action, ttl out of range, invalid command list).
+    :param minimal_results: return exactly the fields the docs list (e.g.
+        ``sendMessage`` -> only ``message_id`` and ``chat_id``). By default send/edit
+        results also carry ``date`` and ``text`` for convenience.
+    """
+
+    calls: List[CallRecord]
+
+    def _setup_mock(self, bot_id: int, username: Optional[str], name: Optional[str],
+                    validate: bool, minimal_results: bool) -> None:
+        self.bot_username = username
+        self.bot_name = name
+        self.validate = validate
+        self.minimal_results = minimal_results
+        self.calls = []
+        self._queued: Dict[str, Deque[Any]] = {}
+        self._fixed: Dict[str, Any] = {}
+        self._lock = threading.RLock()
+        self._message_id = 0
+        self.webhook_url = ""
+        self.commands: List[Dict[str, str]] = []
+
+    # ---- ids ------------------------------------------------------------
+    def next_message_id(self) -> int:
+        """Next id of the shared message sequence (bot messages and fake updates)."""
+        with self._lock:
+            self._message_id += 1
+            return self._message_id
+
+    # ---- configuring responses ------------------------------------------
+    def queue_response(self, method: str, *responses: Any) -> None:
+        """Answer the next call(s) of ``method`` with these, one per call (FIFO).
+
+        Each item is a raw ``result`` (dict/list/bool, parsed like a real response),
+        an exception instance to raise (e.g. ``TooManyRequests(...)``), or a callable
+        ``(params) -> result`` (it may raise).
+        """
+        with self._lock:
+            self._queued.setdefault(_norm(method), deque()).extend(responses)
+
+    def queue_error(self, method: str, error_code: int, description: str = "Error",
+                    parameters: Optional[Dict[str, Any]] = None) -> ChaaparAPIError:
+        """Make the next call of ``method`` fail like the server would.
+
+        The exception class follows the code (429 -> ``TooManyRequests``, 403 ->
+        ``Forbidden``...). Returns the exception that will be raised.
+        """
+        payload: Dict[str, Any] = {"error_code": error_code, "description": description}
+        if parameters:
+            payload["parameters"] = parameters
+        error = error_from_response(method, payload, error_code)
+        self.queue_response(method, error)
+        return error
+
+    def set_response(self, method: str, response: Any) -> None:
+        """Answer *every* call of ``method`` with ``response`` (same forms as
+        :meth:`queue_response`). Queued responses win. ``set_response(m, None)`` removes it.
+        """
+        with self._lock:
+            if response is None:
+                self._fixed.pop(_norm(method), None)
+            else:
+                self._fixed[_norm(method)] = response
+
+    # ---- inspecting -------------------------------------------------------
+    def calls_of(self, *methods: str) -> List[CallRecord]:
+        """Recorded calls of these methods (case-insensitive), oldest first."""
+        wanted = {_norm(m) for m in methods}
+        with self._lock:
+            return [c for c in self.calls if _norm(c.method) in wanted]
+
+    def last_call(self, method: Optional[str] = None) -> Optional[CallRecord]:
+        """The newest recorded call (of ``method`` if given), or ``None``."""
+        with self._lock:
+            calls = self.calls if method is None else self.calls_of(method)
+            return calls[-1] if calls else None
+
+    @property
+    def sent_messages(self) -> List[Message]:
+        """Messages the bot sent, forwarded or edited, oldest first."""
+        return [m for c in self.calls_of(*MESSAGE_METHODS) if (m := c.message) is not None]
+
+    @property
+    def last_message(self) -> Optional[Message]:
+        """The newest message the bot sent/forwarded/edited, or ``None``."""
+        messages = self.sent_messages
+        return messages[-1] if messages else None
+
+    def reset_calls(self) -> None:
+        """Forget the recorded calls (queued responses and state are kept)."""
+        with self._lock:
+            self.calls.clear()
+
+    # ---- the fake transport ----------------------------------------------
+    def _mock_call(self, method: str, params: Optional[Dict[str, Any]],
+                   files: Optional[Dict[str, Any]], parser: Parser) -> Any:
+        # read uploads exactly like the real client (missing path, URL... raise here)
+        prepared = self._files(files) or {}  # type: ignore[attr-defined]
+        plain = _plain_params(params)
+        attempt = 0
+        while True:
+            attempt += 1
+            record = CallRecord(method=method, params=dict(plain), files=dict(prepared), _bot=self)
+            with self._lock:
+                self.calls.append(record)
+            try:
+                result = self._respond(method, plain, prepared)
+            except TooManyRequests as e:
+                record.error = e
+                if (not self.retry_on_rate_limit or attempt > self.max_retries  # type: ignore[attr-defined]
+                        or e.retry_after > self.max_retry_after):  # type: ignore[attr-defined]
+                    raise
+                continue  # like the real client, but without sleeping
+            except BaseException as e:
+                record.error = e
+                raise
+            record.result = result
+            return parser(result) if parser else result
+
+    def _respond(self, method: str, params: Dict[str, Any], uploads: Dict[str, Tuple[str, bytes, str]]) -> Any:
+        key = _norm(method)
+        with self._lock:
+            queue = self._queued.get(key)
+            if queue:
+                response = queue.popleft()
+            elif key in self._fixed:
+                response = self._fixed[key]
+            else:
+                response = _DEFAULT
+        if response is _DEFAULT:
+            with self._lock:  # default results update the mock's webhook/commands state
+                return self._default_result(method, params, uploads)
+        if isinstance(response, BaseException):
+            raise response
+        if isinstance(response, type) and issubclass(response, ChaaparAPIError):
+            code = _CODES.get(response, 400)
+            raise response(method, code, (response.__doc__ or "Error").strip().splitlines()[0])
+        if isinstance(response, type) and issubclass(response, BaseException):
+            raise response()
+        if callable(response):
+            return response(dict(params))
+        return response
+
+    # ---- documented default results -------------------------------------
+    def _check_text(self, method: str, text: Any, name: str = "text", required: bool = True) -> None:
+        if not self.validate:
+            return
+        value = "" if text is None else str(text).strip()
+        if required and not value:
+            raise _bad(method, f'Parameter "{name}" is required (max 4000 chars)')
+        if len(value) > 4000:
+            raise _bad(method, f'Parameter "{name}" is too long (max 4000 chars)')
+
+    def _default_result(self, method: str, p: Dict[str, Any], uploads: Dict[str, Tuple[str, bytes, str]]) -> Any:
+        key = _norm(method)
+        target = p.get("chat_id", p.get("user_id"))
+        if key == "getme":
+            return {"id": self.id, "username": self.bot_username, "name": self.bot_name}  # type: ignore[attr-defined]
+        if key in ("sendmessage", "sendphoto", "senddocument"):
+            if key == "sendmessage":
+                self._check_text(method, p.get("text"))
+            else:
+                self._check_text(method, p.get("caption"), "caption", required=False)
+            result: Dict[str, Any] = {"message_id": self.next_message_id(), "chat_id": target}
+            if key == "sendphoto":
+                result["photo"] = f"photos/mock_{result['message_id']}.jpg"
+            elif key == "senddocument":
+                upload = uploads["document"][0] if "document" in uploads else "document"
+                result["document"] = f"documents/mock_{result['message_id']}{_ext(upload)}"
+                result["document_name"] = p.get("document_name") or upload
+            if not self.minimal_results:
+                result["date"] = _now()
+                text = p.get("text", p.get("caption"))
+                if text is not None:
+                    result["text"] = str(text)
+            return result
+        if key == "forwardmessage":
+            result = {"message_id": self.next_message_id(), "chat_id": p.get("chat_id")}
+            if not self.minimal_results:
+                result["date"] = _now()
+            return result
+        if key == "editmessage":
+            self._check_text(method, p.get("text"))
+            result = {"message_id": p.get("message_id"), "chat_id": p.get("chat_id"), "edited_at": _server_time()}
+            if not self.minimal_results:
+                result["text"] = str(p.get("text"))
+            return result
+        if key == "deletemessage":
+            return {"message_id": p.get("message_id"), "chat_id": p.get("chat_id"), "deleted": True}
+        if key == "sendchataction":
+            action = p.get("action")
+            ttl = int(p.get("ttl", 5))
+            if self.validate and action not in ChatAction.ALL:
+                raise _bad(method, 'Parameter "action" is required and must be one of: ' + ", ".join(ChatAction.ALL))
+            if self.validate and not 1 <= ttl <= 300:
+                raise _bad(method, 'Parameter "ttl" must be between 1 and 300')
+            return {"ok": True, "chat_id": target, "action": action, "expires_at": _server_time(ttl)}
+        if key == "getupdates":
+            if str(p.get("offset")) == "-1":
+                return {"cleared": True, "resume_from": 0}
+            return []
+        if key == "setwebhook":
+            self.webhook_url = str(p.get("url") or "")
+            return {"url": self.webhook_url, "has_custom_certificate": False, "pending_update_count": 0}
+        if key == "deletewebhook":
+            self.webhook_url = ""
+            return True
+        if key == "getwebhookinfo":
+            return {"url": self.webhook_url, "has_custom_certificate": False, "pending_update_count": 0}
+        if key == "answercallbackquery":
+            if self.validate and len(str(p.get("text") or "")) > 200:
+                raise _bad(method, 'Parameter "text" is too long (max 200 chars)')
+            return {"answered": True}
+        if key == "getchat":
+            return {"id": p.get("chat_id"), "type": "private", "title": "", "member_count": 2, "profile": ""}
+        if key in ("banchatmember", "unbanchatmember"):
+            return {"chat_id": p.get("chat_id"), "user_id": p.get("user_id"), "banned": key == "banchatmember"}
+        if key == "promotechatmember":
+            given = {r: _bool(p[r]) for r in _RIGHTS if r in p}
+            if given:
+                rights = {r: given.get(r, False) for r in _RIGHTS}
+                moderator = any(rights.values())
+            else:
+                moderator = _bool(p.get("moderator"), default=True)
+                rights = {r: moderator and r not in ("can_invite_users", "can_promote_members") for r in _RIGHTS}
+            return {"chat_id": p.get("chat_id"), "user_id": p.get("user_id"), "moderator": moderator, **rights}
+        if key == "restrictchatmember":
+            muted = _bool(p.get("mute"), default=True)
+            until = p.get("until")
+            until = int(until) if muted and until is not None and int(until) > _now() else None
+            return {"chat_id": p.get("chat_id"), "user_id": p.get("user_id"), "muted": muted, "until": until}
+        if key == "setmycommands":
+            commands = [dict(c) for c in (p.get("commands") or [])]
+            if self.validate:
+                _validate_commands(method, commands)
+            self.commands = [{"command": c["command"].lstrip("/").lower(), "description": c["description"]}
+                             for c in commands]
+            return True
+        if key == "getmycommands":
+            return [dict(c) for c in self.commands]
+        if key == "deletemycommands":
+            self.commands = []
+            return True
+        raise _bad(method, "Method not found", 404)
+
+
+def _ext(name: str) -> str:
+    dot = name.rfind(".")
+    return name[dot:] if dot > 0 else ""
+
+
+def _validate_commands(method: str, commands: List[Dict[str, Any]]) -> None:
+    if not commands:
+        raise _bad(method, 'Parameter "commands" is required (JSON array of {command, description})')
+    if len(commands) > 20:
+        raise _bad(method, "Maximum 20 commands per bot")
+    seen = set()
+    for i, c in enumerate(commands):
+        command = str(c.get("command") or "").lstrip("/").lower()
+        description = str(c.get("description") or "")
+        if not _COMMAND_RE.match(command):
+            raise _bad(method, f"commands[{i}].command: 1-32 chars of a-z, 0-9 and _, starting with a letter")
+        if not description.strip() or len(description) > 64:
+            raise _bad(method, f"commands[{i}].description is required (1-64 chars)")
+        if len(description) < 3:
+            raise _bad(method, f"commands[{i}].description is too short (min 3 chars)")
+        if command in seen:
+            raise _bad(method, f"Duplicate command: {command}")
+        seen.add(command)
+
+
+_DEFAULT = object()
+_CODES = {cls: code for code, cls in _ERRORS.items()}
+
+
+def _mock_init(token: Optional[str], bot_id: int, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    kwargs.setdefault("retry_on_rate_limit", False)
+    if token is None:
+        token = f"{int(bot_id)}:{_SECRET}"
+    return {"token": token, **kwargs}
+
+
+class MockBot(MockBotMixin, Bot):
+    """Sync :class:`~chaapar.Bot` that never uses the network.
+
+    >>> bot = MockBot()
+    >>> bot.send_message(1, "سلام").message_id
+    1
+    >>> bot.last_call().params
+    {'chat_id': 1, 'text': 'سلام'}
+
+    Any :class:`~chaapar.Bot` keyword (``max_retries``...) is accepted. A ``token``
+    given explicitly wins over ``bot_id``.
+    ``retry_on_rate_limit`` defaults to ``False`` so a queued 429 is raised; with
+    ``True`` the retries are emulated without sleeping.
+    """
+
+    def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
+                 username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
+                 validate: bool = True, minimal_results: bool = False, **kwargs: Any) -> None:
+        super().__init__(**_mock_init(token, bot_id, kwargs))
+        self._setup_mock(bot_id, username, name, validate, minimal_results)
+
+    def _call(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        files: Optional[Dict[str, FileValue]] = None,
+        parser: Parser = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        return self._mock_call(method, params, files, parser)
+
+
+class AsyncMockBot(MockBotMixin, AsyncBot):
+    """Async :class:`~chaapar.AsyncBot` that never uses the network (same API as :class:`MockBot`)."""
+
+    def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
+                 username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
+                 validate: bool = True, minimal_results: bool = False, **kwargs: Any) -> None:
+        super().__init__(**_mock_init(token, bot_id, kwargs))
+        self._setup_mock(bot_id, username, name, validate, minimal_results)
+
+    async def _call(  # type: ignore[override]
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        files: Optional[Dict[str, FileValue]] = None,
+        parser: Parser = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        return self._mock_call(method, params, files, parser)
+
+
+__all__ = ["MockBot", "AsyncMockBot", "MockBotMixin", "CallRecord", "MESSAGE_METHODS", "DEFAULT_BOT_ID"]

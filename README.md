@@ -12,8 +12,9 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 🔘 سازندهٔ کیبورد شیشه‌ای و کیبورد پاسخ با اعتبارسنجی محدودیت‌های چاپار، و `CallbackData` تایپ‌شده
 - 🧱 میدل‌ویر داخلی و بیرونی، هندلر خطا، هوک startup/shutdown
 - 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
+- 🧪 ابزار تست آفلاین: `MockBot` و `BotTester` برای تست ربات بدون توکن و اینترنت
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۱۳۱ تست، پایتون ۳.۱۰ تا ۳.۱۴
+- 🧪 ۱۸۸ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
@@ -344,6 +345,80 @@ app = make_wsgi_app(dp, bot, secret_token=SECRET, path="/chaapar")
 ```
 
 با هر فریم‌ورک دیگری (FastAPI، Django، Flask): `await dp.feed_webhook_update(bot, body, headers, secret_token=SECRET)`.
+
+## تست کردن ربات
+
+ماژول `chaapar.testing` ربات را **بدون توکن و اینترنت** تست می‌کند: `MockBot` (sync) و `AsyncMockBot` (async) هر فراخوانی API را ثبت می‌کنند و پاسخی به همان شکل مستندات چاپار برمی‌گردانند؛ `BotTester` و `AsyncBotTester` آپدیت ساختگی را از Dispatcher (با میدل‌ویر، فیلتر، FSM و هندلر خطا) رد می‌کنند و نشان می‌دهند ربات چه فرستاد. وابستگی تازه‌ای ندارد و pytest هم لازم نیست.
+
+```python
+from chaapar import Dispatcher, F
+from chaapar.filters import CommandStart
+from chaapar.fsm import State, StatesGroup
+from chaapar.testing import BotTester
+
+class Signup(StatesGroup):
+    name = State()
+
+dp = Dispatcher()
+
+@dp.message(CommandStart())
+def start(message, state):
+    state.set_state(Signup.name)
+    message.answer("اسمت چیه؟")
+
+@dp.message(Signup.name, F.text)
+def got_name(message, state):
+    state.clear()
+    message.answer(f"خوشبختم {message.text}!")
+
+tester = BotTester(dp)                          # بدون توکن و شبکه
+assert tester.send_text("/start").text == "اسمت چیه؟"
+assert tester.get_state() == "Signup:name"      # وضعیت FSM کاربر تست
+assert tester.send_text("پارسا").text == "خوشبختم پارسا!"
+assert tester.get_state() is None
+assert len(tester.calls_of("sendMessage")) == 2
+print(tester.last_message.text)                 # خوشبختم پارسا!
+```
+
+نسخهٔ async، دکمه‌ها و خطای ساختگی (با pytest و pytest-asyncio):
+
+```python
+# conftest.py (اختیاری): فیکسچرهای mock_bot، async_mock_bot، update_factory، bot_tester، async_bot_tester
+pytest_plugins = ["chaapar.testing.pytest_plugin"]
+
+# test_shop.py
+from chaapar.testing import AsyncBotTester
+
+async def test_buy_button():
+    tester = AsyncBotTester(dp)                 # dp: Dispatcher ربات شما با هندلرهای async
+    await tester.send_text("/shop")
+    result = await tester.press_button("🛒 خرید")   # کلیک روی دکمهٔ شیشه‌ای آخرین پیام ربات
+    assert result.callback_answer.params["text"] == "به سبد اضافه شد ✅"
+
+async def test_user_blocked_bot():
+    tester = AsyncBotTester(dp)
+    tester.bot.queue_error("sendMessage", 403, "Bot cannot send message: user has not started the bot")
+    result = await tester.send_text("/shop")    # Forbidden به هندلر خطای شما می‌رسد
+    assert result.handled
+```
+
+| نام | کار |
+|---|---|
+| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=False)` / `AsyncMockBot(...)` | ربات بدون شبکه؛ همهٔ پارامترهای `Bot` را هم می‌پذیرد |
+| `bot.calls` / `bot.calls_of("sendMessage")` / `bot.last_call()` | فهرست `CallRecord`ها: `method`، `params` (کیبورد به‌صورت dict)، `files`، `result`، `error`، `text`، `message` |
+| `bot.last_message` / `bot.sent_messages` | پیام‌هایی که ربات فرستاد، فوروارد یا ویرایش کرد |
+| `bot.queue_response(method, *items)` | پاسخ تماس‌های بعدی (به ترتیب): نتیجهٔ خام، نمونهٔ خطا یا تابع `(params) -> result` |
+| `bot.queue_error(method, 429, "…", {"retry_after": 14})` | تماس بعدی مثل سرور خطا می‌دهد (`TooManyRequests`، `Forbidden`، …) |
+| `bot.set_response(method, item)` | پاسخ ثابت برای همهٔ تماس‌ها (`None` حذفش می‌کند) |
+| `UpdateFactory(user_id=5, chat_type="private")` | ساخت آپدیت خام: `text`، `command`، `photo`، `document`، `location`، `edited`، `callback`، `message` |
+| `BotTester(dp)` / `AsyncBotTester(dp)` | `send_text`، `send_command`، `send_photo`، `send_document`، `send_location`، `send_edited`، `send_callback`، `press_button`، `feed`، `startup` |
+| `FeedResult` | خروجی هر `send_*`: `handled`، `result`، `calls`، `text`، `texts`، `message`، `messages`، `callback_answer` |
+| `tester.get_state()` / `get_data()` / `set_state(state, data)` / `fsm_context()` | خواندن و تنظیم FSM کاربر (`user_id=` و `chat_id=` اختیاری) |
+
+- `user_id`، `chat_id` و `chat_type="group"` را هم به سازندهٔ تستر و هم به هر `send_*` می‌شود داد؛ آرگومان‌های اضافهٔ سازنده مثل workflow data به هندلرها تزریق می‌شوند.
+- خطایی که هندلر خطا آن را نگیرد به خود تست می‌رسد. خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `retry_on_rate_limit=True` تلاش دوباره بدون صبر شبیه‌سازی می‌شود.
+- `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
+- سرور در پاسخ ارسال فقط `message_id` و `chat_id` را برمی‌گرداند؛ MockBot برای راحتی `date` و `text` را هم می‌دهد. با `minimal_results=True` دقیقاً مثل سرور می‌شود.
 
 ## نکته‌های مخصوص چاپار
 
