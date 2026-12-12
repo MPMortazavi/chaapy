@@ -1,8 +1,8 @@
 # chaapar-bot
 
-کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async** و سبک آشنای **aiogram**.
+کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async** و API یکسان برای هر دو.
 
-A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async, aiogram-style.
+A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async, with one API for both.
 
 - ✅ هر ۲۱ متد Bot API چاپار، با تایپ کامل
 - ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)
@@ -489,7 +489,7 @@ print(report.text.splitlines()[:3])              # ['⚠️ خطا در ربات
 
 ## نکته‌های مخصوص چاپار
 
-- `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه +۱ مثل تلگرام). Dispatcher خودش این را مدیریت می‌کند.
+- `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
 - `run_polling(..., skip_updates=True)` صف را با `offset=-1` خالی می‌کند.
 - وب‌هوک و getUpdates هم‌زمان فعال‌اند؛ فقط یکی را استفاده کنید تا آپدیت تکراری نگیرید.
 - بدنهٔ وب‌هوک سبک‌تر است (`chat` فقط `id` دارد)؛ برای جزئیات از `get_chat` استفاده کنید.

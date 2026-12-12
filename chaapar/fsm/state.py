@@ -1,4 +1,4 @@
-"""States and state groups (aiogram-style).
+"""States and state groups.
 
 >>> class Order(StatesGroup):
 ...     name = State()
@@ -76,8 +76,8 @@ class _StatesGroupMeta(type):
         cls.__children__ = tuple(children)
         cls.__group_name__ = prefix
         cls.__explicit_group_name__ = "__group_name__" in namespace
-        # nested groups are named after their parent ("Parent.Child:state", as in
-        # aiogram), so two parents can each have a child group with the same name
+        # nested groups are named after their parent ("Parent.Child:state"),
+        # so two parents can each have a child group with the same name
         for child in children:
             if not getattr(child, "__explicit_group_name__", False):
                 _rename_group(child, f"{prefix}.{child.__name__}")

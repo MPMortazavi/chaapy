@@ -23,7 +23,7 @@
 
 Bug fixes from two full code reviews.
 
-- Outer middlewares now wrap handlers in sub-routers, and inner middlewares and router filters are inherited by sub-routers (aiogram-style). Router-level filters now guard their sub-routers
+- Outer middlewares now wrap handlers in sub-routers, and inner middlewares and router filters are inherited by sub-routers. Router-level filters now guard their sub-routers
 - Middleware `data` no longer leaks between sibling routers
 - `ThrottlingMiddleware` cancels the handler properly; `CancelHandler` inside error handlers no longer escapes
 - Magic filter `.as_()` works with `&` / `|`; `CallbackDataFilter` is a real `Filter`; handler signature cache works with partials
@@ -68,7 +68,7 @@ First stable release.
 
 - `Bot` (sync) and `AsyncBot` (async) covering all 21 Chaapar Bot API methods
 - Typed objects bound to the bot (`message.answer`, `query.answer`, ...)
-- aiogram-style `Dispatcher` / `Router`, filters (`F`, `Command`, `CommandStart`, `Text`, `Regexp`, `ChatTypeFilter`, `StateFilter`), typed `CallbackData`
+- `Dispatcher` / `Router`, filters (`F`, `Command`, `CommandStart`, `Text`, `Regexp`, `ChatTypeFilter`, `StateFilter`), typed `CallbackData`
 - FSM with memory and JSON-file storages, three key strategies
 - Inner/outer/update middlewares, error handlers, startup/shutdown hooks, dependency injection
 - Keyboard builders validating Chaapar limits

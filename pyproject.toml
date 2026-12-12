@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "chaapar-bot"
 version = "0.2.3"
-description = "Modern sync & async Python framework for the Chaapar messenger Bot API (aiogram-style)."
+description = "Modern sync & async Python framework for the Chaapar messenger Bot API."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

@@ -165,7 +165,7 @@ class EventObserver:
         return True, injected
 
     def _parent_middlewares(self) -> Tuple[Middleware, ...]:
-        """Inner middlewares of the parent routers (root first), as in aiogram."""
+        """Inner middlewares of the parent routers (root first)."""
         items: List[Middleware] = []
         chain = getattr(self.router, "chain_head", None) or [self.router]
         for router in reversed(chain[1:]):

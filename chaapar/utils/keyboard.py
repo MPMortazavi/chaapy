@@ -1,4 +1,4 @@
-"""aiogram-style keyboard builders with Chaapar's limits built in.
+"""Keyboard builders with Chaapar's limits built in.
 
 >>> kb = InlineKeyboardBuilder()
 >>> kb.button(text="تأیید", callback_data="ok")
