@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 — 2026-12-13
+
+- `CallbackData` fields typed as `Enum` / `IntEnum` are packed by value and unpacked back to the member (before, `str(member)` was packed and could not be read back)
+
 ## 0.2.1 — 2026-12-13
 
 Fixes found while testing against the real Chaapar server.
