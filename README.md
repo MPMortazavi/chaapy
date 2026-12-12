@@ -616,6 +616,53 @@ assert tester.press_button("« بازگشت").text == "تنظیمات"
 - `node.link(submenu)` یک زیرمنو را از چند جا در دسترس می‌گذارد. `menu.keyboard(path)` و `menu.text(path)` برای ساخت دستی (مثلاً افزودن ردیف) هستند. عنوان و متن دکمه‌ها می‌توانند تابع یا متن ترجمه‌شدنی باشند و هنگام کلیک ساخته می‌شوند.
 - شناسه‌ها را کوتاه نگه دارید (`A-Z a-z 0-9 _ -`): کل مسیر باید در ۶۴ بایت callback_data جا شود؛ در غیر این صورت `ValueError` روشن می‌گیرید.
 
+## چندزبانه (i18n)
+
+بدون وابستگی اضافه: ترجمه‌ها از فایل‌های JSON (یا dict، یا فایل‌های `.mo` استاندارد gettext) خوانده می‌شوند، `_()` با زبان کاربرِ همان آپدیت ترجمه می‌کند و متن‌های تنبل (`__()`) هنگام استفاده ترجمه می‌شوند. چاپار زبان کاربر را نمی‌فرستد، پس زبان پیش‌فرض `fa` است و انتخاب خود کاربر ذخیره و استفاده می‌شود:
+
+```python
+from chaapar import Dispatcher, ReplyKeyboardBuilder
+from chaapar.filters import Command
+from chaapar.i18n import I18n, gettext as _, lazy_gettext as __
+from chaapar.testing import BotTester
+
+i18n = I18n({                                   # یا I18n("locales") برای locales/fa.json، locales/en.json
+    "fa": {"hello": "سلام {name}!", "menu": {"settings": "⚙️ تنظیمات"}},
+    "en": {"hello": "Hello {name}!", "menu": {"settings": "⚙️ Settings"},
+           "files": {"one": "{n} file", "other": "{n} files"}},
+}, default_locale="fa")
+
+dp = Dispatcher()
+i18n.setup(dp)                                  # میدل‌ویر: زبان را پیدا و i18n، locale و _ را تزریق می‌کند
+SETTINGS = __("menu.settings")                  # تنبل: هنگام ارسال ترجمه می‌شود
+
+@dp.message(Command("start"))
+def start(message):
+    kb = ReplyKeyboardBuilder()
+    kb.button(text=SETTINGS)
+    message.answer(_("hello", name=message.from_user.name), reply_markup=kb.as_markup())
+
+@dp.message(Command("lang"))
+def change_language(message, state, command):
+    i18n.set_locale(state, command.args)        # با AsyncBot: await i18n.set_locale(...)
+    message.answer(_("hello", name="👋"))        # همین حالا به زبان تازه
+
+@dp.message(i18n.filter("menu.settings"))       # متن دکمه به هر زبانی، با مقایسهٔ نرمال‌شده
+def settings(message, _):
+    message.answer(_.plural("files", "files", 3))
+
+tester = BotTester(dp)
+assert tester.send_text("/start").text == "سلام User!"
+assert tester.send_text("/lang en").text == "Hello 👋!"
+assert tester.send_text("⚙️ تنظيمات").text == "3 files"   # دکمهٔ کیبورد فارسی قدیمی، حتی با «ي» عربی
+```
+
+- زبان کاربر در storage همان Dispatcher و در رکوردی جدا برای هر کاربر ذخیره می‌شود، پس با همهٔ storageها (حافظه، JSON، Redis) کار می‌کند و `state.clear()` آن را پاک نمی‌کند. `i18n.get_locale(state)` آن را می‌خواند. برای روش دیگر: `i18n.setup(dp, resolver=lambda event, data: ...)` (sync یا async؛ `None` یعنی همان رفتار پیش‌فرض).
+- متن پیدانشده اول از زبان پیش‌فرض و بعد خود کلید برمی‌گردد؛ پس می‌توانید متن فارسی را مستقیم کلید کنید. `{placeholder}` ناشناخته خطا نمی‌دهد.
+- جمع: در JSON با `{"one": ..., "other": ...}` (و `zero`، `two`، `few`، `many`)، قواعد فارسی، انگلیسی، عربی، روسی، فرانسوی و... داخلی است و `plural_rules=` اضافه یا جایگزین می‌کند. `ngettext(singular, plural, n)` و `_.plural(...)` همیشه `{n}` را دارند.
+- `i18n.filter(*keys)` متن را با `normalize_text` مقایسه می‌کند: «ي/ك» عربی، نیم‌فاصله، کشیده، ارقام فارسی و عربی، فاصلهٔ اضافه و بزرگی و کوچکی حروف فرقی ایجاد نمی‌کنند؛ کلید پیداشده با `i18n_key` تزریق می‌شود. `F.text == __("...")` هم کار می‌کند.
+- `_` تزریق‌شده در هندلرهای خطا هم با زبان همان آپدیت کار می‌کند؛ `gettext` / `_` سراسری بیرون از هندلر خود کلید را برمی‌گرداند.
+
 ## نکته‌های مخصوص چاپار
 
 - `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
