@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Preset filters: `IsPrivate`, `IsGroup`, `IsChannel`, `IsText`, `IsPhoto`, `IsDocument`, `IsLocation`, `IsCommand`, `IsReply`, `IsForwarded`, `IsEdited`, `HasLink`, `HasMention`, `FromUser`, `InChat`
+- MIT license
+
 ## 0.1.0 — 2026-12-12
 
 First stable release.

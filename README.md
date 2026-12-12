@@ -146,6 +146,34 @@ async def no_links(message): await message.delete()
 
 هر تابعی (sync یا async) که `(event, **data)` بگیرد و `bool` یا `dict` برگرداند هم فیلتر است؛ `dict` برگشتی به هندلر تزریق می‌شود.
 
+### فیلترهای آماده
+
+```python
+from chaapar.filters import IsPrivate, IsGroup, IsPhoto, IsReply, HasLink, FromUser, InChat
+
+ADMINS = [111, "@parsa"]
+
+@dp.message(IsGroup(), HasLink(), ~FromUser(ADMINS))
+async def anti_link(message, links):        # links: list[str]
+    await message.delete()
+
+@dp.message(IsPrivate(), IsPhoto())
+async def photo_in_pv(message): ...
+```
+
+| فیلتر | شرط |
+|---|---|
+| `IsPrivate` / `IsGroup` / `IsChannel` | نوع چت |
+| `IsText` / `IsPhoto` / `IsDocument` / `IsLocation` | نوع محتوا |
+| `IsCommand` | هر پیامی که با `/` شروع شود |
+| `IsReply` / `IsForwarded` / `IsEdited` | ریپلای، فوروارد، ویرایش‌شده |
+| `HasLink` | لینک در متن (تزریق `links`) |
+| `HasMention` | منشن `@username` (تزریق `mentions`) |
+| `FromUser(*ids_or_usernames)` | فرستنده مشخص، مثلاً ادمین‌ها |
+| `InChat(*chat_ids)` | چت مشخص |
+
+همه روی callback هم کار می‌کنند (پیام یا فرستنده‌ی آن بررسی می‌شود).
+
 ## کیبوردها و CallbackData
 
 ```python
