@@ -1,3 +1,285 @@
 # chaapar-bot
 
-Sync & async Python framework for the Chaapar Bot API. Work in progress.
+کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان **چاپار**، با پشتیبانی کامل از **sync** و **async** و سبک آشنای **aiogram**.
+
+A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async, aiogram-style.
+
+- ✅ هر ۲۱ متد Bot API چاپار، با تایپ کامل
+- ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)
+- 🧭 `Dispatcher` و `Router` تودرتو، دکوراتورهای هندلر، تزریق وابستگی بر اساس نام پارامتر
+- 🔎 فیلترها: `F` (magic filter)، `Command`، `CommandStart` با deep-link، `Text`، `Regexp`، `ChatTypeFilter`، `StateFilter` و ترکیب با `& | ~`
+- 🧠 FSM با `StatesGroup`، ذخیره‌سازی در حافظه یا فایل JSON، سه استراتژی (کاربر در گفتگو / گفتگو / کاربر)
+- 🔘 سازندهٔ کیبورد شیشه‌ای و کیبورد پاسخ با اعتبارسنجی محدودیت‌های چاپار، و `CallbackData` تایپ‌شده
+- 🧱 میدل‌ویر داخلی و بیرونی، هندلر خطا، هوک startup/shutdown
+- 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
+- 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
+- 🧪 ۶۹ تست، پایتون ۳.۹ تا ۳.۱۳
+
+## نصب
+
+```bash
+pip install git+https://github.com/MPMortazavi/chaapar-bot.git
+# وب‌هوک با aiohttp:
+pip install "chaapar-bot[aiohttp] @ git+https://github.com/MPMortazavi/chaapar-bot.git"
+```
+
+تنها وابستگی: `httpx`.
+
+## شروع سریع (async)
+
+```python
+import os
+from chaapar import AsyncBot, Dispatcher, F
+from chaapar.filters import CommandStart
+
+dp = Dispatcher()
+
+@dp.message(CommandStart())
+async def start(message):
+    await message.answer(f"سلام {message.from_user.name}!")
+
+@dp.message(F.text)
+async def echo(message):
+    await message.reply(message.text)
+
+dp.run_polling(AsyncBot(os.environ["CHAAPAR_TOKEN"]))
+```
+
+## شروع سریع (sync)
+
+همان کد، با `def` و `Bot`. نتیجهٔ متدها مستقیم برمی‌گردد، بدون `await`:
+
+```python
+from chaapar import Bot, Dispatcher, F
+
+dp = Dispatcher()
+
+@dp.message(F.text)
+def echo(message):
+    sent = message.reply(message.text)
+    print(sent.message_id)
+
+dp.run_polling(Bot(TOKEN), workers=4)   # workers: پردازش هم‌زمان آپدیت‌ها با thread
+```
+
+بدون Dispatcher هم می‌شود فقط از کلاینت استفاده کرد:
+
+```python
+from chaapar import Bot
+
+with Bot(TOKEN) as bot:
+    bot.send_message(chat_id=123, text="سفارش شما ثبت شد ✅")
+    bot.send_photo(chat_id=123, photo="product.jpg", caption="تصویر محصول")
+```
+
+## متدها
+
+| Bot API | متد پایتون | خروجی |
+|---|---|---|
+| getMe | `get_me()` | `BotInfo` |
+| sendMessage | `send_message(chat_id \| user_id, text, reply_to, reply_markup)` | `Message` |
+| sendPhoto | `send_photo(chat_id \| user_id, photo, caption, ...)` | `Message` |
+| sendDocument | `send_document(chat_id \| user_id, document, document_name, caption, ...)` | `Message` |
+| forwardMessage | `forward_message(chat_id, from_chat_id, message_id)` | `Message` |
+| sendChatAction | `send_chat_action(chat_id \| user_id, action, ttl)` | `ChatActionResult` |
+| editMessage | `edit_message(chat_id, message_id, text, reply_markup)` (نام دیگر: `edit_message_text`) | `Message` |
+| deleteMessage | `delete_message(chat_id, message_id)` | `bool` |
+| getUpdates | `get_updates(offset, limit, timeout)` | `list[Update]` یا `ClearedUpdates` |
+| setWebhook | `set_webhook(url, secret_token)` | `WebhookInfo` |
+| deleteWebhook | `delete_webhook()` | `bool` |
+| getWebhookInfo | `get_webhook_info()` | `WebhookInfo` |
+| answerCallbackQuery | `answer_callback_query(callback_query_id, text, show_alert)` | `bool` |
+| getChat | `get_chat(chat_id)` | `Chat` |
+| banChatMember | `ban_chat_member(chat_id, user_id)` | `BanResult` |
+| unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` |
+| promoteChatMember | `promote_chat_member(chat_id, user_id, can_*=...)` / `demote_chat_member(...)` | `PromoteResult` |
+| restrictChatMember | `restrict_chat_member(chat_id, user_id, mute, until)` | `RestrictResult` |
+| setMyCommands | `set_my_commands([("start", "شروع"), ...])` | `bool` |
+| getMyCommands | `get_my_commands()` | `list[BotCommand]` |
+| deleteMyCommands | `delete_my_commands()` | `bool` |
+
+متدی که بعداً به سرور اضافه شود را با `bot.call("methodName", **params)` صدا بزنید.
+
+`photo` و `document` می‌توانند مسیر فایل، `bytes`، یک stream باینری یا `FSInputFile` / `BufferedInputFile` باشند. `until` در `restrict_chat_member` عدد یونیکس، `datetime` یا `timedelta` می‌گیرد.
+
+### میانبرهای اشیا
+
+```python
+await message.answer("...")          # ارسال در همان گفتگو
+await message.reply("...")           # پاسخ به همین پیام
+await message.answer_photo("a.jpg")
+await message.answer_document(b"...", document_name="report.pdf")
+await message.answer_chat_action("typing")
+await message.edit_text("...")       # فقط پیام‌های خود ربات
+await message.delete()
+await message.forward(chat_id=456)
+await query.answer("ثبت شد", show_alert=True)
+await chat.mute(user_id, until=timedelta(hours=1))
+```
+
+## فیلترها
+
+```python
+from chaapar import F
+from chaapar.filters import Command, CommandStart, Text, Regexp, ChatTypeFilter, StateFilter
+
+@dp.message(Command("help", "h"))
+async def help_(message, command):          # command: CommandObject
+    await message.answer(f"args = {command.args}")
+
+@dp.message(CommandStart(deep_link_pattern=r"ref_(\d+)"))
+async def ref(message, command):
+    ref_id = command.regexp_match.group(1)
+
+@dp.message(F.text.startswith("سلام") & (F.chat.type == "private"))
+async def hi(message): ...
+
+@dp.message(F.photo | F.document)
+async def media(message): ...
+
+@dp.message(F.text.regexp(r"^order_(\d+)$").as_("match"))
+async def order(message, match): ...
+
+@dp.message(ChatTypeFilter("group", "channel"), Text(contains="لینک"))
+async def no_links(message): await message.delete()
+```
+
+هر تابعی (sync یا async) که `(event, **data)` بگیرد و `bool` یا `dict` برگرداند هم فیلتر است؛ `dict` برگشتی به هندلر تزریق می‌شود.
+
+## کیبوردها و CallbackData
+
+```python
+from chaapar import InlineKeyboardBuilder, ReplyKeyboardBuilder
+from chaapar.filters import CallbackData
+
+class Product(CallbackData, prefix="prod"):
+    id: int
+    action: str
+
+kb = InlineKeyboardBuilder()
+kb.button(text="🛒 خرید", callback_data=Product(id=12, action="buy"))
+kb.button(text="سایت", url="https://example.com")
+kb.button(text="کد تخفیف", copy="CHAAPAR-20")   # دکمهٔ رونوشت چاپار
+kb.adjust(2)
+await message.answer("محصول", reply_markup=kb.as_markup())
+
+@dp.callback_query(Product.filter(action="buy"))
+async def buy(query, callback_data: Product):
+    await query.answer(f"محصول {callback_data.id} خریداری شد")
+
+rk = ReplyKeyboardBuilder()
+rk.button(text="📍 ارسال موقعیت", request_location=True)
+await message.answer("...", reply_markup=rk.as_markup(one_time_keyboard=True))
+```
+
+محدودیت‌های چاپار (۸×۸ دکمهٔ شیشه‌ای، ۱۲×۱۲ کیبورد پاسخ، callback_data تا ۶۴ بایت و...) پیش از ارسال بررسی می‌شوند.
+
+## FSM
+
+```python
+from chaapar.fsm import State, StatesGroup, FSMContext
+
+class Form(StatesGroup):
+    name = State()
+    age = State()
+
+@dp.message(Command("form"))
+async def start(message, state: FSMContext):
+    await state.set_state(Form.name)
+    await message.answer("اسمت؟")
+
+@dp.message(Form.name)
+async def name(message, state: FSMContext):
+    await state.update_data(name=message.text)
+    await state.next()                      # Form.age
+    await message.answer("سنت؟")
+
+@dp.message(Form.age, F.text.func(str.isdigit))
+async def age(message, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+```
+
+در حالت sync همین متدها بدون `await` کار می‌کنند (`SyncFSMContext`). ذخیره‌سازی: `MemoryStorage` (پیش‌فرض) یا `JSONFileStorage("fsm.json")`؛ برای ذخیره‌سازی دلخواه از `BaseStorage` ارث‌بری کنید. `Dispatcher(fsm_strategy="chat")` وضعیت را بین همهٔ اعضای گروه مشترک می‌کند.
+
+## روترها، میدل‌ویر، خطا، تزریق وابستگی
+
+```python
+from chaapar import Router, BaseMiddleware
+from chaapar.filters import ExceptionTypeFilter
+from chaapar.exceptions import Forbidden
+
+admin = Router(name="admin")
+admin.message.filter(F.from_user.id.in_(ADMINS))   # فیلتر روی کل روتر
+dp.include_router(admin)
+
+class Throttle(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        data["db"] = my_db                          # به هندلرها تزریق می‌شود
+        return await handler(event, data)
+
+dp.message.outer_middleware(Throttle())   # قبل از فیلترها
+dp.message.middleware(...)                # بعد از فیلترها، دور هندلر
+dp.update.outer_middleware(...)           # دور هر آپدیت
+
+@dp.errors(ExceptionTypeFilter(Forbidden))
+async def on_forbidden(event, exception):
+    print(event.update, exception.description)
+
+dp["config"] = config                     # در دسترس همهٔ هندلرها با پارامتر config
+
+@dp.message()
+async def handler(message, bot, state, config, event_from_user, event_chat): ...
+```
+
+`SkipHandler` را raise کنید تا هندلر بعدی اجرا شود و `CancelHandler` برای توقف کامل.
+
+## وب‌هوک
+
+```python
+# async + aiohttp
+from aiohttp import web
+from chaapar.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+
+app = web.Application()
+SimpleRequestHandler(dp, bot, secret_token=SECRET).register(app, path="/chaapar")
+setup_application(app, dp, bot=bot, webhook_url="https://bot.example.com/chaapar", secret_token=SECRET)
+web.run_app(app, port=8080)
+```
+
+```python
+# sync + WSGI (gunicorn، uWSGI یا wsgiref)
+from chaapar.webhook import make_wsgi_app
+app = make_wsgi_app(dp, bot, secret_token=SECRET, path="/chaapar")
+```
+
+با هر فریم‌ورک دیگری (FastAPI، Django، Flask): `await dp.feed_webhook_update(bot, body, headers, secret_token=SECRET)`.
+
+## نکته‌های مخصوص چاپار
+
+- `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه +۱ مثل تلگرام). Dispatcher خودش این را مدیریت می‌کند.
+- `run_polling(..., skip_updates=True)` صف را با `offset=-1` خالی می‌کند.
+- وب‌هوک و getUpdates هم‌زمان فعال‌اند؛ فقط یکی را استفاده کنید تا آپدیت تکراری نگیرید.
+- بدنهٔ وب‌هوک سبک‌تر است (`chat` فقط `id` دارد)؛ برای جزئیات از `get_chat` استفاده کنید.
+- ارسال فایل با لینک پشتیبانی نمی‌شود؛ محتوای فایل آپلود می‌شود.
+- پیام‌های رمزنگاری سرتاسری با `text=None` و `content_type == "encrypted"` می‌رسند.
+- ربات فقط به کاربری که آن را استارت کرده پیام خصوصی می‌دهد (`Forbidden`).
+- توکن را در متغیر محیطی نگه دارید. `Bot(TOKEN, use_bearer=True)` توکن را در هدر می‌فرستد تا در لاگ‌های مسیر دیده نشود.
+
+## خطاها
+
+همهٔ خطاها از `chaapar.exceptions.ChaaparError` ارث می‌برند:
+`BadRequest` (400)، `Unauthorized` (401)، `Forbidden` (403، با `bot_banned` / `bot_disabled`)، `NotFound` (404)، `EncryptedChatError` (409)، `EncryptedMessageError` (422)، `TooManyRequests` (429، با `retry_after` و `limit`)، `ServerError` (500)، `ServiceUnavailable` (503) و `ChaaparNetworkError`.
+
+429 به‌طور پیش‌فرض خودکار با صبر به اندازهٔ `retry_after` دوباره امتحان می‌شود (`retry_on_rate_limit`, `max_retries`, `max_retry_after`).
+
+## مثال‌ها
+
+پوشهٔ [`examples/`](examples): ربات echo (sync و async)، فرم ثبت‌نام با FSM، فروشگاه با دکمه و CallbackData، وب‌هوک aiohttp و WSGI.
+
+## توسعه
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
