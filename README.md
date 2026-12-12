@@ -283,3 +283,7 @@ app = make_wsgi_app(dp, bot, secret_token=SECRET, path="/chaapar")
 pip install -e ".[dev]"
 pytest
 ```
+
+## لایسنس
+
+MIT — فایل [LICENSE](LICENSE) را ببینید.
