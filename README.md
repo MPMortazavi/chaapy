@@ -101,7 +101,7 @@ with Bot(TOKEN) as bot:
 
 متدی که بعداً به سرور اضافه شود را با `bot.call("methodName", **params)` صدا بزنید.
 
-`photo` و `document` می‌توانند مسیر فایل، `bytes`، یک stream باینری یا `FSInputFile` / `BufferedInputFile` باشند. `until` در `restrict_chat_member` عدد یونیکس، `datetime` یا `timedelta` می‌گیرد.
+`photo` و `document` می‌توانند مسیر فایل، `bytes`، یک stream باینری یا `FSInputFile` / `BufferedInputFile` باشند (آپلود)، یا `file_id` / شیء فایل / لینک `http(s)://` (بدون آپلود). `until` در `restrict_chat_member` عدد یونیکس، `datetime` یا `timedelta` می‌گیرد.
 
 ### میانبرهای اشیا
 
@@ -433,7 +433,7 @@ async def test_user_blocked_bot():
 - `run_polling(..., skip_updates=True)` صف را با `offset=-1` خالی می‌کند.
 - وب‌هوک و getUpdates هم‌زمان فعال‌اند؛ فقط یکی را استفاده کنید تا آپدیت تکراری نگیرید.
 - بدنهٔ وب‌هوک سبک‌تر است (`chat` فقط `id` دارد)؛ برای جزئیات از `get_chat` استفاده کنید.
-- ارسال فایل با لینک پشتیبانی نمی‌شود؛ محتوای فایل آپلود می‌شود.
+- فایل را می‌شود آپلود کرد، با `file_id` دوباره فرستاد یا با لینک عمومی `http(s)://` فرستاد (سرور خودش دانلود می‌کند). فیلدهای رشته‌ای `photo` / `document` فقط مسیر روی سرورند و ارسال‌شدنی نیستند؛ از `photo_file` / `document_file` استفاده کنید.
 - پیام‌های رمزنگاری سرتاسری با `text=None` و `content_type == "encrypted"` می‌رسند.
 - ربات فقط به کاربری که آن را استارت کرده پیام خصوصی می‌دهد (`Forbidden`).
 - توکن را در متغیر محیطی نگه دارید. `Bot(TOKEN, use_bearer=True)` توکن را در هدر می‌فرستد تا در لاگ‌های مسیر دیده نشود.
