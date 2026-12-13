@@ -42,6 +42,7 @@ class ContentType:
     PHOTO = "photo"
     DOCUMENT = "document"
     LOCATION = "location"
+    ALBUM = "album"
     ENCRYPTED = "encrypted"
     UNKNOWN = "unknown"
 
@@ -114,6 +115,67 @@ class Location(ChaaparObject):
 
 
 @dataclass
+class File(ChaaparObject):
+    """A file the bot can download or send again (``photo_file``, ``document_file``...).
+
+    ``file_id`` is stable: use it with :meth:`BaseBot.get_file`, :meth:`BaseBot.download`
+    or to send the same file again (``send_photo(chat_id, file.file_id)``) without
+    uploading it. ``file_unique_id`` is the same for the same file everywhere but can
+    only be compared, never downloaded or sent. ``file_path`` is set only by ``getFile``.
+    """
+
+    file_id: str
+    file_unique_id: Optional[str] = None
+    file_size: Optional[int] = None
+    mime_type: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    file_name: Optional[str] = None
+    duration: Optional[int] = None
+    file_path: Optional[str] = None
+
+    def download(self, destination: Any = None) -> Any:
+        """Shortcut for ``bot.download(self, destination)``."""
+        return self.bot.download(self, destination)
+
+
+@dataclass
+class PhotoFile(File):
+    """``message.photo_file``: a photo (has ``width`` / ``height``)."""
+
+
+@dataclass
+class DocumentFile(File):
+    """``message.document_file``: any non-photo file (document, video, voice, audio)."""
+
+
+@dataclass
+class Video(DocumentFile):
+    """``message.video``: set only when the file is a video."""
+
+
+@dataclass
+class Voice(DocumentFile):
+    """``message.voice``: set only for voice messages (``duration`` in seconds)."""
+
+
+@dataclass
+class Audio(DocumentFile):
+    """``message.audio``: set only when the file is audio."""
+
+
+@dataclass
+class MediaItem(File):
+    """One item of an album (``message.media``); ``type`` is ``photo``, ``document``, ``video``..."""
+
+    type: Optional[str] = None
+
+
+_FILE_FIELDS = (("photo_file", PhotoFile), ("document_file", DocumentFile),
+                ("video", Video), ("voice", Voice), ("audio", Audio))
+
+
+@dataclass
 class ForwardFrom(ChaaparObject):
     id: Optional[int] = None
     chat_id: Optional[int] = None
@@ -138,6 +200,14 @@ class Message(ChaaparObject):
     forward_from: Optional[ForwardFrom] = None
     reply_markup: Optional[Dict[str, Any]] = None
     edited_at: Optional[str] = None
+    caption: Optional[str] = None
+    media_type: Optional[str] = None
+    photo_file: Optional[PhotoFile] = None
+    document_file: Optional[DocumentFile] = None
+    video: Optional[Video] = None
+    voice: Optional[Voice] = None
+    audio: Optional[Audio] = None
+    media: Optional[List[MediaItem]] = None
 
     @classmethod
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -153,6 +223,19 @@ class Message(ChaaparObject):
             data["location"] = Location.from_dict(data["location"])
         if isinstance(data.get("forward_from"), dict):
             data["forward_from"] = ForwardFrom.from_dict(data["forward_from"])
+        for name, file_cls in _FILE_FIELDS:
+            if isinstance(data.get(name), dict):
+                data[name] = file_cls.from_dict(data[name])
+        if isinstance(data.get("media"), list):
+            data["media"] = [MediaItem.from_dict(item) if isinstance(item, dict) else item
+                             for item in data["media"]]
+        # the server never means anything by an empty text or caption: both are null
+        if data.get("text") == "":
+            data["text"] = None
+        if data.get("caption") == "":
+            data["caption"] = None
+        if "caption" not in data and any(data.get(k) for k in ("photo", "document", "photo_file", "document_file")):
+            data["caption"] = data.get("text")  # payloads without the caption field: caption is in text
         return data
 
     # helpers -----------------------------------------------------------
@@ -167,17 +250,31 @@ class Message(ChaaparObject):
         return _dt.datetime.fromtimestamp(self.date, tz=_dt.timezone.utc)
 
     @property
-    def caption(self) -> Optional[str]:
-        """Chaapar puts captions in ``text``; alias for readability."""
-        return (self.text or None) if (self.photo or self.document) else None
+    def file(self) -> Optional[File]:
+        """The message's file (photo, document, video...; first album item), or ``None``."""
+        if self.photo_file is not None:
+            return self.photo_file
+        for item in (self.video, self.voice, self.audio, self.document_file):
+            if item is not None:
+                return item
+        return self.media[0] if self.media else None
+
+    def download(self, destination: Any = None) -> Any:
+        """Download :attr:`file` (see :meth:`BaseBot.download`)."""
+        file = self.file
+        if file is None:
+            raise ValueError("This message has no file to download")
+        return self.bot.download(file, destination)
 
     @property
     def content_type(self) -> str:
         if self.text_encrypted:
             return ContentType.ENCRYPTED
-        if self.photo:
+        if self.media_type == "album" or self.media:
+            return ContentType.ALBUM
+        if self.photo or self.photo_file is not None:
             return ContentType.PHOTO
-        if self.document:
+        if self.document or self.document_file is not None:
             return ContentType.DOCUMENT
         if self.location:
             return ContentType.LOCATION
@@ -391,7 +488,8 @@ class ClearedUpdates(ChaaparObject):
 
 __all__ = [
     "ChatType", "ChatAction", "ContentType", "ReplyMarkup",
-    "User", "Chat", "Location", "ForwardFrom", "Message", "CallbackQuery", "Update",
+    "User", "Chat", "Location", "File", "PhotoFile", "DocumentFile", "Video", "Voice", "Audio",
+    "MediaItem", "ForwardFrom", "Message", "CallbackQuery", "Update",
     "BotInfo", "ChatActionResult", "WebhookInfo", "BanResult", "PromoteResult",
     "RestrictResult", "BotCommand", "ClearedUpdates",
 ]

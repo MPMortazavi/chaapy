@@ -8,6 +8,7 @@ from .keyboards import (
     ReplyKeyboardRemove,
 )
 from .objects import (
+    Audio,
     BanResult,
     BotCommand,
     BotInfo,
@@ -18,14 +19,20 @@ from .objects import (
     ChatType,
     ClearedUpdates,
     ContentType,
+    DocumentFile,
+    File,
     ForwardFrom,
     Location,
+    MediaItem,
     Message,
+    PhotoFile,
     PromoteResult,
     ReplyMarkup,
     RestrictResult,
     Update,
     User,
+    Video,
+    Voice,
     WebhookInfo,
 )
 
@@ -38,4 +45,5 @@ __all__ = [
     "ChatActionResult", "ChatType", "ClearedUpdates", "ContentType", "ForwardFrom",
     "Location", "Message", "PromoteResult", "ReplyMarkup", "RestrictResult",
     "Update", "User", "WebhookInfo",
+    "File", "PhotoFile", "DocumentFile", "Video", "Voice", "Audio", "MediaItem",
 ]
