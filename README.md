@@ -14,7 +14,7 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
 - 🧪 ابزار تست آفلاین: `MockBot` و `BotTester` برای تست ربات بدون توکن و اینترنت
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۱۸۸ تست، پایتون ۳.۱۰ تا ۳.۱۴
+- 🧪 ۱۹۴ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
@@ -429,7 +429,7 @@ async def test_user_blocked_bot():
 
 ## نکته‌های مخصوص چاپار
 
-- `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه +۱ مثل تلگرام). Dispatcher خودش این را مدیریت می‌کند.
+- `offset` در `getUpdates` برابر `update_id` **آخرین** آپدیت پردازش‌شده است (نه `update_id + 1`). Dispatcher خودش این را مدیریت می‌کند.
 - `run_polling(..., skip_updates=True)` صف را با `offset=-1` خالی می‌کند.
 - وب‌هوک و getUpdates هم‌زمان فعال‌اند؛ فقط یکی را استفاده کنید تا آپدیت تکراری نگیرید.
 - بدنهٔ وب‌هوک سبک‌تر است (`chat` فقط `id` دارد)؛ برای جزئیات از `get_chat` استفاده کنید.

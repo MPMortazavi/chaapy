@@ -329,7 +329,7 @@ class BaseBot:
         params = {"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup}
         return self._call("editMessage", params, parser=self._bind(Message))
 
-    # aiogram-style alias
+    # alias
     edit_message_text = edit_message
 
     def delete_message(self, chat_id: int, message_id: int) -> Any:
@@ -348,7 +348,7 @@ class BaseBot:
     ) -> Any:
         """``getUpdates``: long polling (timeout 0-25 s, limit 1-100).
 
-        Note: unlike Telegram, pass the ``update_id`` of the *last processed*
+        Note: pass the ``update_id`` of the *last processed*
         update as ``offset`` (not +1). ``offset=-1`` clears the queue and returns
         :class:`ClearedUpdates`.
         """
