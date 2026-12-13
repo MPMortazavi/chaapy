@@ -18,17 +18,11 @@
   - Optional pytest fixtures in `chaapar.testing.pytest_plugin` (`pytest_plugins = ["chaapar.testing.pytest_plugin"]`)
 - README section «تست کردن ربات»
 
-### Fixed
-
-- `ThrottlingMiddleware` (as an inner middleware) no longer counts the same event twice when a handler raises `SkipHandler` and the next matching handler runs
-- Sync multi-bot `run_polling(bot1, bot2, ...)`: startup/shutdown hooks run once with every bot (like async mode), the shared FSM storage is closed only after every polling thread stopped, and a fatal error in one thread (e.g. `Unauthorized`) stops the other bots and is re-raised from `run_polling` instead of being lost in the thread
-- `run_polling` refuses to start while polling is already running (sync mode too)
-
 ## 0.2.3 — 2026-12-13
 
 Bug fixes from two full code reviews.
 
-- Outer middlewares now wrap handlers in sub-routers, and inner middlewares and router filters are inherited by sub-routers . Router-level filters now guard their sub-routers
+- Outer middlewares now wrap handlers in sub-routers, and inner middlewares and router filters are inherited by sub-routers. Router-level filters now guard their sub-routers
 - Middleware `data` no longer leaks between sibling routers
 - `ThrottlingMiddleware` cancels the handler properly; `CancelHandler` inside error handlers no longer escapes
 - Magic filter `.as_()` works with `&` / `|`; `CallbackDataFilter` is a real `Filter`; handler signature cache works with partials
@@ -61,7 +55,7 @@ Fixes found while testing against the real Chaapar server.
 
 ## 0.2.0 — 2026-12-13
 
-- `RedisStorage` for FSM (sync + async), optional extra `chaapar-bot[redis]`, with key prefix and TTLs
+- `RedisStorage` for FSM (sync + async), optional extra `chaapy[redis]`, with key prefix and TTLs
 - `ChatActionSender`: keeps "typing…" (or any action) visible during long work, sync and async
 - Preset filters: `IsPrivate`, `IsGroup`, `IsChannel`, `IsText`, `IsPhoto`, `IsDocument`, `IsLocation`, `IsCommand`, `IsReply`, `IsForwarded`, `IsEdited`, `HasLink`, `HasMention`, `FromUser`, `InChat`
 - `ThrottlingMiddleware`: anti-flood with per-handler `flags={"throttling": ...}`, no extra dependencies
