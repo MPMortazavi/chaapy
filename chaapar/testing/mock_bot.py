@@ -261,10 +261,13 @@ class MockBotMixin:
                 raise _bad(method, "file_id does not refer to a photo")
             if self.validate and kind != "photo" and known["kind"] == "photo":
                 raise _bad(method, "file_id refers to a photo; use sendPhoto")
-            meta = dict(known["meta"])
-            if kind != "photo" and p.get("document_name"):
-                meta["file_name"] = p["document_name"]
-            return meta
+            # like the server: a new file_id for the new message, the same file_unique_id
+            old = known["meta"]
+            return self.add_file(known["content"], kind=kind,
+                                 file_name=p.get("document_name") or old.get("file_name"),
+                                 mime_type=old.get("mime_type"), width=old.get("width"),
+                                 height=old.get("height"), duration=old.get("duration"),
+                                 file_unique_id=old.get("file_unique_id"))
         if self.validate and not FILE_ID_RE.match(value):
             raise _bad(method, "Invalid file_id")
         meta = {"file_id": value}

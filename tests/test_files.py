@@ -259,7 +259,9 @@ async def test_mock_send_returns_file_objects_and_resend_by_file_id(mock):
     again = await _maybe(mock.send_photo(2, sent.photo_file))
     assert mock.last_call().params["photo"] == sent.photo_file.file_id and not mock.last_call().files
     assert again.photo_file.file_unique_id == sent.photo_file.file_unique_id and again.caption is None
-    assert mock.last_message.photo_file.file_id == sent.photo_file.file_id
+    # a new file_id for the new message, same file_unique_id (as seen on the real server)
+    assert again.photo_file.file_id != sent.photo_file.file_id
+    assert await _maybe(mock.download(again.photo_file)) == b"\x89PNG\r\n\x1a\nimg"
     doc = await _maybe(mock.send_document(1, b"%PDF", document_name="a.pdf"))
     assert doc.document_file.file_name == "a.pdf" and doc.document_file.file_size == 4
     with pytest.raises(BadRequest, match="sendPhoto"):
