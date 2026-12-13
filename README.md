@@ -4,7 +4,8 @@
 
 A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async.
 
-- ✅ هر ۲۱ متد Bot API چاپار، با تایپ کامل
+- ✅ همهٔ متدهای Bot API چاپار با تایپ کامل، از جمله `getFile` و دانلود فایل
+- 📎 فایل‌ها: آپلود، ارسال دوباره با `file_id`، ارسال با لینک، و دانلود با `bot.download(...)`
 - ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)
 - 🧭 `Dispatcher` و `Router` تودرتو، دکوراتورهای هندلر، تزریق وابستگی بر اساس نام پارامتر
 - 🔎 فیلترها: `F` (magic filter)، `Command`، `CommandStart` با deep-link، `Text`، `Regexp`، `ChatTypeFilter`، `StateFilter` و ترکیب با `& | ~`
@@ -13,8 +14,10 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 🧱 میدل‌ویر داخلی و بیرونی، هندلر خطا، هوک startup/shutdown
 - 🔁 مدیریت خودکار 429 بر اساس `retry_after`، تلاش مجدد امن (هیچ‌وقت پیام تکراری نمی‌فرستد)
 - 🧪 ابزار تست آفلاین: `MockBot` و `BotTester` برای تست ربات بدون توکن و اینترنت
+- 📣 ارسال همگانی با کنترل نرخ، گزارش خطا به ادمین، فهرست خودکار دستورها، صفحه‌بندی، منوی چندسطحی و چندزبانه (i18n)؛ همه بدون وابستگی اضافه
+- 🚦 آپدیت‌های یک گفتگو به ترتیب پردازش می‌شوند و گفتگوهای مختلف هم‌زمان
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۱۹۴ تست، پایتون ۳.۱۰ تا ۳.۱۴
+- 🧪 ۳۲۶ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
@@ -81,6 +84,8 @@ with Bot(TOKEN) as bot:
 | sendMessage | `send_message(chat_id \| user_id, text, reply_to, reply_markup)` | `Message` |
 | sendPhoto | `send_photo(chat_id \| user_id, photo, caption, ...)` | `Message` |
 | sendDocument | `send_document(chat_id \| user_id, document, document_name, caption, ...)` | `Message` |
+| getFile | `get_file(file_id)` | `File` (با `file_path`) |
+| downloadFile | `download(file, destination=None)` | `bytes` / `Path` / stream |
 | forwardMessage | `forward_message(chat_id, from_chat_id, message_id)` | `Message` |
 | sendChatAction | `send_chat_action(chat_id \| user_id, action, ttl)` | `ChatActionResult` |
 | editMessage | `edit_message(chat_id, message_id, text, reply_markup)` (نام دیگر: `edit_message_text`) | `Message` |
@@ -117,6 +122,34 @@ await message.forward(chat_id=456)
 await query.answer("ثبت شد", show_alert=True)
 await chat.mute(user_id, until=timedelta(hours=1))
 ```
+
+## فایل‌ها: دریافت، دانلود و ارسال دوباره
+
+هر عکس یا فایلی که به ربات می‌رسد یک «شیء فایل» دارد: `message.photo_file` برای عکس، `message.document_file` برای هر فایل دیگر، و اگر نوعش مشخص باشد `message.video` / `message.voice` / `message.audio` (آلبوم: `message.media`). `message.file` همان فایل اصلی پیام است. هر شیء `file_id`، `file_unique_id`، `file_size` و `mime_type` دارد؛ عکس `width` و `height` هم دارد و فایل‌های دیگر `file_name`. کپشن هم در `message.caption` است (اگر نباشد `None`؛ متن یا کپشن خالی هیچ‌وقت `""` نیست).
+
+```python
+from chaapar import F
+
+@dp.message(F.photo_file)
+async def got_photo(message):
+    data = await message.download()                          # bytes
+    await bot.download(message.photo_file, "downloads/")     # ذخیره در پوشه با نام خود فایل
+    await message.answer_photo(message.photo_file, caption="همین عکس، بدون آپلود دوباره")
+
+@dp.message(F.document_file)
+async def got_file(message):
+    f = message.document_file
+    await message.answer(f"{f.file_name}: {f.file_size} بایت")
+    with open("copy.bin", "wb") as out:
+        await bot.download(f, out)                           # یا در هر stream باینری
+```
+
+- `bot.download(file, destination=None)`: `file` می‌تواند `file_id`، شیء فایل یا خود پیام باشد. بدون `destination` بایت‌ها را برمی‌گرداند، با مسیر فایل را ذخیره می‌کند و `Path` برمی‌گرداند (اگر مسیر پوشه باشد با نام خود فایل)، و با یک stream در آن می‌نویسد. پشت صحنه `getFile` و بعد `GET /bot-api/file/<file_path>` با توکن در هدر `Authorization: Bearer` صدا زده می‌شود؛ توکن در آدرس نمی‌آید. اگر دانلود خطا بدهد، فایل نیمه‌کاره‌ای روی دیسک نمی‌ماند.
+- `bot.get_file(file_id)` فقط اطلاعات فایل و `file_path` را می‌دهد. نسخهٔ sync همین‌ها را بدون `await` دارد.
+- ارسال دوباره: به `send_photo` / `send_document` (و `answer_photo` و بقیه) `file_id` یا خود شیء فایل را بدهید تا بدون آپلود فرستاده شود؛ پیام تازه `file_id` تازه می‌گیرد ولی `file_unique_id` همان می‌ماند. عکس را با `send_photo` و بقیه را با `send_document` بفرستید (اشتباهش خطای واضح می‌دهد).
+- ارسال با لینک: `send_photo(chat_id, "https://example.com/a.jpg")`؛ سرور خودش فایل را دانلود می‌کند. فقط لینک عمومی `http(s)` روی پورت ۸۰/۴۴۳، با همان سقف حجم آپلود.
+- ربات فقط به فایل‌های گفتگوهایی دسترسی دارد که الان عضوشان است؛ `file_id` تا وقتی پیام حذف نشده معتبر می‌ماند.
+- فیلدهای رشته‌ای قدیمی `photo` / `document` فقط مسیر روی سرور چاپارند و برای سازگاری مانده‌اند: نه دانلودشان کنید و نه دوباره بفرستید (خطایش می‌گوید از `file_id` استفاده کنید).
 
 ## فیلترها
 
@@ -346,6 +379,10 @@ app = make_wsgi_app(dp, bot, secret_token=SECRET, path="/chaapar")
 
 با هر فریم‌ورک دیگری (FastAPI، Django، Flask): `await dp.feed_webhook_update(bot, body, headers, secret_token=SECRET)`.
 
+### ترتیب پردازش آپدیت‌ها
+
+آپدیت‌ها هم‌زمان پردازش می‌شوند (`start_polling` با `handle_as_tasks=True` که پیش‌فرض است، وب‌هوک aiohttp در پس‌زمینه، و `run_polling(..., workers=N)` و WSGI با چند worker)، ولی آپدیت‌های **یک گفتگو** همیشه به همان ترتیبی که رسیده‌اند و یکی‌یکی اجرا می‌شوند. پس اگر کاربر دو پیام پشت سر هم بفرستد، پیام دوم وضعیت FSM را بعد از تمام شدن هندلر پیام اول می‌بیند؛ و گفتگوهای مختلف منتظر هم نمی‌مانند.
+
 ## ساخت پروژهٔ جدید
 
 ```bash
@@ -417,15 +454,35 @@ async def test_user_blocked_bot():
 | `bot.queue_response(method, *items)` | پاسخ تماس‌های بعدی (به ترتیب): نتیجهٔ خام، نمونهٔ خطا یا تابع `(params) -> result` |
 | `bot.queue_error(method, 429, "…", {"retry_after": 14})` | تماس بعدی مثل سرور خطا می‌دهد (`TooManyRequests`، `Forbidden`، …) |
 | `bot.set_response(method, item)` | پاسخ ثابت برای همهٔ تماس‌ها (`None` حذفش می‌کند) |
-| `UpdateFactory(user_id=5, chat_type="private")` | ساخت آپدیت خام: `text`، `command`، `photo`، `document`، `location`، `edited`، `callback`، `message` |
+| `UpdateFactory(user_id=5, chat_type="private")` | ساخت آپدیت خام: `text`، `command`، `photo`، `document`، `video`، `voice`، `audio`، `album`، `location`، `edited`، `callback`، `message` (عکس و فایل با شیء فایل و `file_id`) |
 | `BotTester(dp)` / `AsyncBotTester(dp)` | `send_text`، `send_command`، `send_photo`، `send_document`، `send_location`، `send_edited`، `send_callback`، `press_button`، `feed`، `startup` |
+| `bot.add_file(content, kind="photo")` / `tester.send_photo(content=b"...")` | محتوای فایلی که `bot.download(...)` در تست برمی‌گرداند |
 | `FeedResult` | خروجی هر `send_*`: `handled`، `result`، `calls`، `text`، `texts`، `message`، `messages`، `callback_answer` |
 | `tester.get_state()` / `get_data()` / `set_state(state, data)` / `fsm_context()` | خواندن و تنظیم FSM کاربر (`user_id=` و `chat_id=` اختیاری) |
 
 - `user_id`، `chat_id` و `chat_type="group"` را هم به سازندهٔ تستر و هم به هر `send_*` می‌شود داد؛ آرگومان‌های اضافهٔ سازنده مثل workflow data به هندلرها تزریق می‌شوند.
 - خطایی که هندلر خطا آن را نگیرد به خود تست می‌رسد. خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `retry_on_rate_limit=True` تلاش دوباره بدون صبر شبیه‌سازی می‌شود.
 - `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
-- سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض دقیقاً همین را برمی‌گرداند؛ پس `sent.text` در تست هم مثل سرور واقعی `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم به نتیجه اضافه می‌شوند.
+- سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض دقیقاً همین را برمی‌گرداند؛ پس `sent.text` در تست هم مثل سرور واقعی `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم به نتیجه اضافه می‌شوند. برای عکس و فایل، مثل سرور، `photo_file` / `document_file` و `caption` هم برمی‌گردد.
+- فایل‌ها در تست: `getFile`، `bot.download(...)` و ارسال با `file_id` یا لینک بدون شبکه کار می‌کنند و در `calls` ثبت می‌شوند (`downloadFile` هم). فایلی که ربات فرستاده یا در آپدیت تستی آمده خودکار شناخته می‌شود؛ `file_id` ناشناخته هم پذیرفته می‌شود و دانلودش `b""` است. با `queue_error("downloadFile", 403, "…")` خطای دسترسی را شبیه‌سازی کنید.
+
+```python
+from chaapar import Dispatcher, F
+from chaapar.testing import BotTester
+
+dp = Dispatcher()
+
+@dp.message(F.photo_file)
+def got_photo(message, bot):
+    size = len(bot.download(message.photo_file))
+    message.answer(f"{size} بایت گرفتم")
+    bot.send_photo(message.chat.id, message.photo_file)        # بدون آپلود دوباره
+
+tester = BotTester(dp)
+result = tester.send_photo(content=b"\xff\xd8\xff" + b"0" * 7)   # bot.download همین بایت‌ها را برمی‌گرداند
+assert result.texts == ["10 بایت گرفتم"]
+assert result.calls_of("sendPhoto")[0].params["photo"] == result.update.message.photo_file.file_id
+```
 
 ## فهرست خودکار دستورها (setMyCommands)
 
