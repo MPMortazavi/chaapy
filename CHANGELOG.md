@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.2 — 2026-12-13
+
+### Added
+
+- Files (Chaapar Bot API update of 2026-12-13): file objects on messages (`photo_file`, `document_file`, `video`, `voice`, `audio`, album `media`) as `File` / `PhotoFile` / `DocumentFile` / `Video` / `Voice` / `Audio` / `MediaItem` with `file_id`, `file_unique_id`, `file_size`, `mime_type`, `width` / `height`, `file_name`, `duration`; `Message.media_type`, `Message.file`; `ContentType.ALBUM`
+- `bot.get_file(file_id)` (`getFile`) and `bot.download(file, destination=None)` for `Bot` and `AsyncBot`: downloads through `/bot-api/file/<file_path>` with the token in an `Authorization: Bearer` header, to `bytes`, a path (a directory gets the file's own name; no partial file is left on errors) or a binary stream; 429 and connection errors are retried like other calls; shortcuts `File.download()` and `Message.download()`
+- `send_photo` / `send_document` (and `answer_photo`, `reply_document`, ...) accept a `file_id`, a `File` object or a public `http(s)://` URL and send it without uploading; a photo `File` passed to `send_document` (or the other way round) gives a clear error
+- Testing: `MockBot` / `AsyncMockBot` answer `getFile` and `download` offline (recorded as `getFile` / `downloadFile` calls), return `photo_file` / `document_file` / `caption` for sends like the server, accept sends by `file_id` or URL (a file sent again gets a new `file_id` with the same `file_unique_id`, as on the real server) and check photo/document `file_id` mix-ups; `add_file()` sets what a download returns; `UpdateFactory` builds photos and documents with file objects plus `video()`, `voice()`, `audio()`, `album()`; `tester.send_photo(content=...)` / `send_document(content=...)`
+- `chaapar.i18n`: `I18n` catalogs from JSON files, dicts or gettext `.mo` files (stdlib only), nested keys, plural forms with built-in rules (fa, en, ar, ru, fr, ...) and `plural_rules=`, fallback to the default locale (`fa`) and then the key, safe formatting; `I18nMiddleware` / `i18n.setup(dp, resolver=...)` injects `i18n`, `locale` and `_` (with `_.plural`); global `gettext`/`_`, `ngettext`, lazy `lazy_gettext`/`__` and `lazy_ngettext`; `set_locale(state, ...)` / `get_locale(state)` keep the user's choice in its own storage record (survives `state.clear()`, works with every storage); `i18n.filter(*keys)` matches a text in any locale with Persian/Arabic-aware normalisation (`normalize_text`)
+- Keyboards: `chaapar.utils.Pagination` (items → pages with prev/next/first/last and a counter via `PageCallback`, `total=` for database paging, stale page numbers clamped, row and 64-byte limits checked up front) and `chaapar.utils.Menu`, a code-defined multi-level inline menu that is a `Router`: submenus, action buttons (`menu.action()` / `@menu.on_action()`), url buttons and links, a stateless back stack kept in the callback data, a structure fingerprint that detects outdated menus and shows the current one, automatic callback answers
+- Keyboard buttons accept non-`str` texts (e.g. lazy translations) and convert them to `str`
+- `chaapar.utils.broadcast()` / `Broadcast`: send to many chats with a global rate cap and concurrency (threads for `Bot`, tasks for `AsyncBot`), honours 429 `retry_after` by pausing every worker, stops on a daily limit, per-chat results (`ok` / `forbidden` / `failed` / `not_sent` / `skipped`; 403 is never retried), resumable with `skip=` and the per-chat `on_result` callback, cancellable from any thread, throttled progress callback, `send=` for any API call
+- `chaapar.utils.ErrorReporter`: opt-in outer middleware for `dp.errors` that sends a concise report (error, user/chat/text, end of the traceback) to admin chats; only unhandled errors by default (`report_handled=True` for all), `ignore=[...]` (rate-limit errors are never reported), per-error dedup with repeat count, per-minute cap, always within 4000 characters; `report(bot, exc)` for manual use; sync and async
+- Auto commands: `Command(..., description=...)` / `CommandStart(description=...)` (or the handler flag `flags={"description": ...}`) and `chaapar.utils.collect_commands(router)` / `setup_auto_commands(dp)` to publish the command list with `setMyCommands` on startup (opt-in; reads `getMyCommands` first and writes only when the list changed; validated against the server's rules, max 20, aliases and regex commands skipped)
+
+### Fixed
+
+- Updates of the same chat are processed one after another, in the order received, while different chats still run concurrently: async polling with `handle_as_tasks=True` (the default), the aiohttp webhook in the background, sync `run_polling(..., workers=N)` and the WSGI app. Before, two quick messages of one chat could race on the FSM state
+- `ThrottlingMiddleware` (as an inner middleware) no longer counts the same event twice when a handler raises `SkipHandler` and the next matching handler runs
+- Sync multi-bot `run_polling(bot1, bot2, ...)`: startup/shutdown hooks run once with every bot (like async mode), the shared FSM storage is closed only after every polling thread stopped, and a fatal error in one thread (e.g. `Unauthorized`) stops the other bots and is re-raised from `run_polling` instead of being lost in the thread
+- `run_polling` refuses to start while polling is already running (sync mode too)
+
+### Changed
+
+- `Message.caption` is now a field read from the server's `caption` (it was derived from `text`); payloads without it still get the caption from `text`. An empty `text` or `caption` is always `None`, as documented
+- Passing a received message's string `photo` / `document` (a path on the Chaapar server) to `send_*` still raises `FileNotFoundError`, now pointing to the `file_id`
+- `to_input_file()` no longer says URLs are unsupported: URLs are sent as-is by `send_photo` / `send_document`
+- The README no longer says that sending by URL is unsupported; package summary and comments describe the library on its own terms
+- Old changelog entries corrected: the 0.3.0 "Fixed" items were not part of the 0.3.0 release and are listed here; the Redis extra is `chaapy[redis]`
+
 ## 0.3.1 — 2026-12-13
 
 - The project is now published on PyPI as `chaapy` (`pip install chaapy`); the import package is still `chaapar`. Repository moved to github.com/MPMortazavi/chaapy
@@ -17,12 +47,6 @@
   - `BotTester` / `AsyncBotTester`: feed updates through a `Dispatcher` (middlewares, filters, FSM, error handlers) with `send_text()`, `send_command()`, `send_callback()`, `press_button()`... and inspect the `FeedResult` (`text`, `messages`, `calls`, `callback_answer`, `handled`) and the FSM (`get_state()`, `get_data()`, `set_state()`)
   - Optional pytest fixtures in `chaapar.testing.pytest_plugin` (`pytest_plugins = ["chaapar.testing.pytest_plugin"]`)
 - README section «تست کردن ربات»
-- `chaapar.i18n`: `I18n` catalogs from JSON files, dicts or gettext `.mo` files (stdlib only), nested keys, plural forms with built-in rules (fa, en, ar, ru, fr, ...) and `plural_rules=`, fallback to the default locale (`fa`) and then the key, safe formatting; `I18nMiddleware` / `i18n.setup(dp, resolver=...)` injects `i18n`, `locale` and `_` (with `_.plural`); global `gettext`/`_`, `ngettext`, lazy `lazy_gettext`/`__` and `lazy_ngettext`; `set_locale(state, ...)` / `get_locale(state)` keep the user's choice in its own storage record (survives `state.clear()`, works with every storage); `i18n.filter(*keys)` matches a text in any locale with Persian/Arabic-aware normalisation (`normalize_text`)
-- Keyboards: `chaapar.utils.Pagination` (items → pages with prev/next/first/last and a counter via `PageCallback`, `total=` for database paging, stale page numbers clamped, row and 64-byte limits checked up front) and `chaapar.utils.Menu`, a code-defined multi-level inline menu that is a `Router`: submenus, action buttons (`menu.action()` / `@menu.on_action()`), url buttons and links, a stateless back stack kept in the callback data, a structure fingerprint that detects outdated menus and shows the current one, automatic callback answers
-- Keyboard buttons accept non-`str` texts (e.g. lazy translations) and convert them to `str`
-- `chaapar.utils.broadcast()` / `Broadcast`: send to many chats with a global rate cap and concurrency (threads for `Bot`, tasks for `AsyncBot`), honours 429 `retry_after` by pausing every worker, stops on a daily limit, per-chat results (`ok` / `forbidden` / `failed` / `not_sent` / `skipped`; 403 is never retried), resumable with `skip=` and the per-chat `on_result` callback, cancellable from any thread, throttled progress callback, `send=` for any API call
-- `chaapar.utils.ErrorReporter`: opt-in outer middleware for `dp.errors` that sends a concise report (error, user/chat/text, end of the traceback) to admin chats; only unhandled errors by default (`report_handled=True` for all), `ignore=[...]` (rate-limit errors are never reported), per-error dedup with repeat count, per-minute cap, always within 4000 characters; `report(bot, exc)` for manual use; sync and async
-- Auto commands: `Command(..., description=...)` / `CommandStart(description=...)` (or the handler flag `flags={"description": ...}`) and `chaapar.utils.collect_commands(router)` / `setup_auto_commands(dp)` to publish the command list with `setMyCommands` on startup (opt-in; reads `getMyCommands` first and writes only when the list changed; validated against the server's rules, max 20, aliases and regex commands skipped)
 
 ## 0.2.3 — 2026-12-13
 
