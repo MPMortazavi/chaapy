@@ -8,7 +8,7 @@ import logging
 import signal
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, Mapping, Optional, Set, Union
+from typing import Any, Dict, Mapping, Optional, Union
 
 from ..client.base import BaseBot
 from ..exceptions import ChaaparAPIError, ChaaparNetworkError, TooManyRequests, Unauthorized
@@ -16,6 +16,7 @@ from ..fsm.context import FSMContext, SyncFSMContext
 from ..fsm.storage import BaseStorage, MemoryStorage, StorageKey
 from ..types import ClearedUpdates, Update
 from .event import UNHANDLED, CancelHandler, ErrorEvent, _MiddlewareManager
+from .ordering import AsyncChatSequencer, SyncChatSequencer, order_key
 from .router import Router
 
 logger = logging.getLogger("chaapar.dispatcher")
@@ -279,7 +280,8 @@ class Dispatcher(Router):
             cleared = await bot.get_updates(offset=-1)  # type: ignore[misc]
             if isinstance(cleared, ClearedUpdates):
                 offset = cleared.resume_from
-        tasks: Set[asyncio.Task] = set()
+        # concurrent across chats, in order within a chat (no FSM races)
+        sequencer = AsyncChatSequencer()
         backoff = 1.0
         while self._stop_event is None or not self._stop_event.is_set():
             await asyncio.sleep(0)  # always yield to the loop (handlers, stop requests)
@@ -305,13 +307,11 @@ class Dispatcher(Router):
             for upd in updates:
                 offset = upd.update_id
                 if as_tasks:
-                    task = asyncio.create_task(self._safe_feed(bot, upd, kwargs))
-                    tasks.add(task)
-                    task.add_done_callback(tasks.discard)
+                    sequencer.submit(order_key(bot, upd),
+                                     lambda u=upd: self._safe_feed(bot, u, kwargs))  # type: ignore[misc]
                 else:
                     await self._safe_feed(bot, upd, kwargs)
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await sequencer.wait()
 
     async def stop_polling(self) -> None:
         if self._stop_event is not None:
@@ -446,6 +446,7 @@ class Dispatcher(Router):
         loop = asyncio.new_event_loop()
         workflow = {**self.workflow_data, **kwargs}
         executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="chaapar") if workers > 1 else None
+        sequencer = SyncChatSequencer(executor) if executor is not None else None
         started = False  # shutdown hooks run only if startup hooks ran
         try:
             if not _managed:
@@ -482,8 +483,9 @@ class Dispatcher(Router):
                     continue
                 for upd in updates:
                     offset = upd.update_id
-                    if executor is not None:
-                        executor.submit(asyncio.run, self._safe_feed(bot, upd, kwargs))
+                    if sequencer is not None:  # concurrent across chats, in order within a chat
+                        sequencer.submit(order_key(bot, upd),
+                                         lambda u=upd: asyncio.run(self._safe_feed(bot, u, kwargs)))
                     else:
                         loop.run_until_complete(self._safe_feed(bot, upd, kwargs))
         except KeyboardInterrupt:

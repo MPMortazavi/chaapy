@@ -8,7 +8,7 @@ standard library:
 >>> make_server("0.0.0.0", 8080, app).serve_forever()
 
 The update is processed in a background thread so the server answers inside
-Chaapar's 4 s deadline.
+Chaapar's 4 s deadline; updates of one chat are processed in the order received.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from ..client.base import BaseBot
 from ..dispatcher.dispatcher import Dispatcher
+from ..dispatcher.ordering import SyncChatSequencer, raw_order_key
 
 logger = logging.getLogger("chaapar.webhook")
 
@@ -34,6 +35,7 @@ def make_wsgi_app(
     **kwargs: Any,
 ) -> Callable[..., Iterable[bytes]]:
     executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="chaapar-webhook")
+    sequencer = SyncChatSequencer(executor)  # in order within a chat, concurrent across chats
     prepared = threading.Event()
     prepare_lock = threading.Lock()
 
@@ -80,7 +82,7 @@ def make_wsgi_app(
         if not isinstance(payload, dict):
             start_response("400 Bad Request", [("Content-Type", "text/plain")])
             return [b"bad json"]
-        executor.submit(process, payload)
+        sequencer.submit(raw_order_key(bot, payload), lambda: process(payload))
         start_response("200 OK", [("Content-Type", "application/json")])
         return [b'{"ok":true}']
 

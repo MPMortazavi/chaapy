@@ -12,9 +12,8 @@ so the handler answers immediately and processes the update in the background.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-from typing import Any, Optional, Set
+from typing import Any, Optional
 
 try:
     from aiohttp import web
@@ -23,6 +22,7 @@ except ImportError as e:  # pragma: no cover
 
 from ..client.base import BaseBot
 from ..dispatcher.dispatcher import Dispatcher
+from ..dispatcher.ordering import AsyncChatSequencer, raw_order_key
 
 logger = logging.getLogger("chaapar.webhook")
 
@@ -41,15 +41,14 @@ class SimpleRequestHandler:
         self.secret_token = secret_token
         self.handle_in_background = handle_in_background
         self.kwargs = kwargs
-        self._tasks: Set[asyncio.Task] = set()
+        self._sequencer = AsyncChatSequencer()
 
     def register(self, app: "web.Application", path: str = "/webhook") -> None:
         app.router.add_post(path, self.handle)
         app.on_shutdown.append(self._on_shutdown)
 
     async def _on_shutdown(self, app: "web.Application") -> None:
-        if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self._sequencer.wait()
 
     async def handle(self, request: "web.Request") -> "web.Response":
         if not self.dispatcher.check_webhook_secret(request.headers, self.secret_token):
@@ -60,13 +59,10 @@ class SimpleRequestHandler:
             payload = None
         if not isinstance(payload, dict):
             return web.Response(status=400, text="bad json")
-        coro = self._process(payload)
-        if self.handle_in_background:
-            task = asyncio.create_task(coro)
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+        if self.handle_in_background:  # in order within a chat, concurrent across chats
+            self._sequencer.submit(raw_order_key(self.bot, payload), lambda: self._process(payload))
         else:
-            await coro
+            await self._process(payload)
         return web.json_response({"ok": True})
 
     async def _process(self, payload: Any) -> None:
