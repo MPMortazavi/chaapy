@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any, Dict, Optional
 
 import httpx
 
 from ..exceptions import ChaaparNetworkError, TooManyRequests
-from .base import BaseBot, FileValue, Parser
+from .base import BaseBot, FileValue, Parser, _DownloadSink
 
 logger = logging.getLogger("chaapar.bot")
 
@@ -87,3 +88,56 @@ class Bot(BaseBot):
                 # the request may have been processed: never retry (no duplicate messages)
                 raise ChaaparNetworkError(f"Network error calling {method}: {e}") from e
             return parser(result) if parser else result
+
+    def download(self, file: Any, destination: Any = None, *, timeout: Optional[float] = None) -> Any:
+        """Download a file the bot can access.
+
+        :param file: a ``file_id``, a :class:`~chaapar.types.File` (``message.photo_file``,
+            a ``getFile`` result...) or a :class:`~chaapar.types.Message` with a file.
+        :param destination: ``None`` returns the content as ``bytes``; a path writes the
+            file there (a directory gets the file's own name) and returns the
+            :class:`~pathlib.Path`; a writable binary stream is written to and returned.
+
+        Calls ``getFile`` when needed, then ``GET /bot-api/file/<file_path>`` with the
+        token in an ``Authorization: Bearer`` header.
+        """
+        file_id, file_path, file_name = self._download_target(file)
+        if file_path is None:
+            info = self.get_file(file_id)
+            file_path = getattr(info, "file_path", None)
+            file_name = file_name or getattr(info, "file_name", None)
+        if not file_path:
+            raise ValueError("getFile returned no file_path")
+        file_name = os.path.basename(file_name or "") or os.path.basename(str(file_path)) or "file"
+        url = self.file_url(file_path)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                with self.client.stream(
+                        "GET", url, headers=self.build_download_headers(), timeout=timeout or self.timeout,
+                ) as response:
+                    if response.status_code != 200:
+                        body = response.read()
+                        raise self._download_error(response.status_code, body, response.headers)
+                    sink = _DownloadSink(destination, file_name)
+                    try:
+                        for chunk in response.iter_bytes():
+                            sink.write(chunk)
+                    except BaseException:
+                        sink.abort()
+                        raise
+                    return sink.finish()
+            except TooManyRequests as e:
+                if not self.retry_on_rate_limit or attempt > self.max_retries or e.retry_after > self.max_retry_after:
+                    raise
+                logger.warning("Rate limited on downloadFile, sleeping %ss", e.retry_after)
+                time.sleep(e.retry_after)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
+                if attempt > self.max_retries:
+                    raise ChaaparNetworkError(f"Cannot connect while downloading a file: {e}") from e
+                time.sleep(min(2 ** attempt, 10))
+            except httpx.HTTPError as e:
+                raise ChaaparNetworkError(f"Network error while downloading a file: {e}") from e
+
+    download_file = download

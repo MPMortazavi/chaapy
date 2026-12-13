@@ -8,11 +8,14 @@ blocking and the :class:`~chaapar.AsyncBot` implements as a coroutine. So with
 from __future__ import annotations
 
 import datetime as _dt
+import io
 import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
+from urllib.parse import quote
 
 from ..exceptions import error_from_response
 from ..types import (
@@ -23,7 +26,10 @@ from ..types import (
     Chat,
     ChatActionResult,
     ClearedUpdates,
+    DocumentFile,
+    File,
     Message,
+    PhotoFile,
     PromoteResult,
     RestrictResult,
     Update,
@@ -36,6 +42,10 @@ logger = logging.getLogger("chaapar.bot")
 
 DEFAULT_API_URL = "https://web.chaapar.ir"
 TOKEN_RE = re.compile(r"^\d+:[0-9a-fA-F]{32}$")
+
+# an opaque file_id: URL-safe base64-like, no dots or slashes (so never a local file
+# name with an extension, a server path or a URL)
+FILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,}$")
 
 Files = Dict[str, Tuple[str, bytes, str]]
 Parser = Optional[Callable[[Any], Any]]
@@ -105,6 +115,68 @@ def _with_retry_after(payload: Dict[str, Any], status: int, headers: Optional[An
     return {**payload, "parameters": {**(params if isinstance(params, dict) else {}), "retry_after": retry_after}}
 
 
+def _file_reference(value: Any) -> Optional[str]:
+    """A value sent as-is instead of an upload: a ``file_id`` or a public http(s) URL.
+
+    Returns ``None`` for something to upload (local path, bytes, stream, InputFile).
+    """
+    if isinstance(value, File):
+        return value.file_id
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.lower().startswith(("http://", "https://")):
+        return text
+    if FILE_ID_RE.match(text) and not Path(text).is_file():
+        return text
+    return None
+
+
+class _DownloadSink:
+    """Where downloaded bytes go: memory (returns ``bytes``), a path, or a writable stream."""
+
+    def __init__(self, destination: Any, file_name: str) -> None:
+        self.destination = destination
+        self.path: Optional[Path] = None
+        self._own = False
+        if destination is None:
+            self.stream: Any = io.BytesIO()
+        elif isinstance(destination, (str, os.PathLike)):
+            path = Path(destination)
+            if path.is_dir():
+                path = path / file_name
+            self.path = path
+            self.stream = None  # opened on the first chunk, so a failed request leaves no file
+            self._own = True
+        elif hasattr(destination, "write"):
+            self.stream = destination
+        else:
+            raise TypeError("destination must be None, a path or a writable binary stream")
+
+    def write(self, chunk: bytes) -> None:
+        if self.stream is None:
+            self.stream = open(self.path, "wb")  # type: ignore[arg-type]  # noqa: SIM115
+        self.stream.write(chunk)
+
+    def finish(self) -> Any:
+        if self.destination is None:
+            return self.stream.getvalue()
+        if self._own:
+            if self.stream is None:  # empty file
+                self.stream = open(self.path, "wb")  # type: ignore[arg-type]  # noqa: SIM115
+            self.stream.close()
+            return self.path
+        return self.destination
+
+    def abort(self) -> None:
+        if self._own and self.stream is not None:
+            self.stream.close()
+            try:
+                self.path.unlink()  # type: ignore[union-attr]
+            except OSError:  # pragma: no cover
+                pass
+
+
 def _target(chat_id: Optional[int], user_id: Optional[int]) -> Dict[str, Any]:
     if chat_id is None and user_id is None:
         raise ValueError('Either "chat_id" or "user_id" is required')
@@ -165,6 +237,36 @@ class BaseBot:
         if self.use_bearer:
             return f"{self.api_url}/bot-api/{method}"
         return f"{self.api_url}/bot{self.token}/{method}"
+
+    def file_url(self, file_path: str) -> str:
+        """Download address of a ``file_path`` from ``getFile`` (token sent as Bearer header)."""
+        return f"{self.api_url}/bot-api/file/{quote(str(file_path).lstrip('/'), safe='/')}"
+
+    def build_download_headers(self) -> Dict[str, str]:
+        return {"User-Agent": "chaapy (python)", "Authorization": f"Bearer {self.token}"}
+
+    @staticmethod
+    def _download_target(file: Any) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        """``(file_id, file_path, file_name)`` of what :meth:`download` was given."""
+        if isinstance(file, Message):
+            if file.file is None:
+                raise ValueError("This message has no file to download")
+            file = file.file
+        if isinstance(file, File):
+            return file.file_id, file.file_path, file.file_name
+        if isinstance(file, str) and file.strip():
+            return file.strip(), None, None
+        raise TypeError("download() needs a file_id, a File object (e.g. message.photo_file) or a Message")
+
+    def _download_error(self, status: int, body: bytes, headers: Any) -> Exception:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            payload = {"ok": False, "error_code": status, "description": body[:200].decode("utf-8", "replace")}
+        payload.setdefault("error_code", status)
+        return error_from_response("downloadFile", _with_retry_after(payload, status, headers), status)
 
     def build_headers(self) -> Dict[str, str]:
         headers = {"User-Agent": "chaapy (python)"}
@@ -250,13 +352,20 @@ class BaseBot:
         reply_to: Optional[int] = None,
         reply_markup: Optional[ReplyMarkup] = None,
     ) -> Any:
-        """``sendPhoto``: upload a photo (max 5 MB, png/jpg/gif/webp).
+        """``sendPhoto``: send a photo (max 5 MB, png/jpg/gif/webp).
 
-        ``photo`` may be a path, raw bytes, a binary stream or an :class:`InputFile`.
+        ``photo`` may be a local path, raw bytes, a binary stream or an :class:`InputFile`
+        (uploaded), or a ``file_id`` / :class:`PhotoFile` the bot has seen (sent again
+        without uploading) or a public ``http(s)://`` URL (the server downloads it).
         """
         if photo is None:
             raise ValueError('Parameter "photo" is required')
+        if isinstance(photo, DocumentFile):
+            raise ValueError("This file is not a photo; send it with send_document")
         params = {**_target(chat_id, user_id), "caption": caption, "reply_to": reply_to, "reply_markup": reply_markup}
+        reference = _file_reference(photo)
+        if reference is not None:
+            return self._call("sendPhoto", {**params, "photo": reference}, parser=self._bind(Message))
         default_name = "photo.jpg"
         if _nameless_stream(photo):
             photo = photo.read()  # read it so the image type can be detected below
@@ -276,9 +385,27 @@ class BaseBot:
         reply_to: Optional[int] = None,
         reply_markup: Optional[ReplyMarkup] = None,
     ) -> Any:
-        """``sendDocument``: upload a file (max 25 MB, videos 100 MB)."""
+        """``sendDocument``: send a file (max 25 MB, videos 100 MB).
+
+        ``document`` may be a local path, raw bytes (with ``document_name``), a binary
+        stream or an :class:`InputFile` (uploaded), or a ``file_id`` / :class:`File` the
+        bot has seen or a public ``http(s)://`` URL (sent without uploading).
+        """
         if document is None:
             raise ValueError('Parameter "document" is required')
+        if isinstance(document, PhotoFile):
+            raise ValueError("This file is a photo; send it with send_photo")
+        reference = _file_reference(document)
+        if reference is not None:
+            params = {
+                **_target(chat_id, user_id),
+                "document": reference,
+                "document_name": document_name,
+                "caption": caption,
+                "reply_to": reply_to,
+                "reply_markup": reply_markup,
+            }
+            return self._call("sendDocument", params, parser=self._bind(Message))
         if _nameless_stream(document):
             document = document.read()  # same rules as raw bytes (needs document_name)
         if isinstance(document, (bytes, bytearray)) and not (document_name and os.path.splitext(document_name)[1]):
@@ -297,6 +424,16 @@ class BaseBot:
             "sendDocument", params, files={"document": (document, document_name or "document")},
             parser=self._bind(Message),
         )
+
+    def get_file(self, file_id: Union[str, File]) -> Any:
+        """``getFile``: file info and ``file_path`` for downloading. Returns :class:`File`.
+
+        The bot can only reach files of chats it is a member of now. Usually you just
+        call :meth:`download`, which does this for you.
+        """
+        if isinstance(file_id, File):
+            file_id = file_id.file_id
+        return self._call("getFile", {"file_id": file_id}, parser=self._bind(File))
 
     def forward_message(self, chat_id: int, from_chat_id: int, message_id: int) -> Any:
         """``forwardMessage``: forward a message; the bot must be in both chats."""

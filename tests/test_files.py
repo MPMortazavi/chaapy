@@ -85,3 +85,152 @@ def test_send_results_parse_file_objects(bot, server):
 def test_message_without_file_cannot_download():
     with pytest.raises(ValueError):
         Message.from_dict({"message_id": 1, "chat": {"id": 1}, "text": "x"}).download()
+
+
+# ---- client -----------------------------------------------------------------
+import httpx  # noqa: E402
+
+from chaapar.exceptions import Forbidden, NotFound, TooManyRequests  # noqa: E402
+from tests.conftest import TOKEN  # noqa: E402
+
+FILE_PATH = f"photos/{PHOTO_FILE['file_id']}.jpg"
+
+
+def test_send_by_file_id_and_url_without_upload(bot, server):
+    bot.send_photo(1, PHOTO_FILE["file_id"], caption="دوباره")
+    req = server.last("sendPhoto")
+    assert req["params"]["photo"] == PHOTO_FILE["file_id"] and req["params"]["caption"] == "دوباره"
+    assert "_multipart" not in req["params"]
+    bot.send_photo(1, PhotoFile.from_dict(PHOTO_FILE))
+    assert server.last("sendPhoto")["params"]["photo"] == PHOTO_FILE["file_id"]
+    bot.send_document(1, DocumentFile.from_dict(DOC_FILE), document_name="copy.pdf")
+    params = server.last("sendDocument")["params"]
+    assert params["document"] == DOC_FILE["file_id"] and params["document_name"] == "copy.pdf"
+    bot.send_document(1, "https://example.com/files/report")
+    assert server.last("sendDocument")["params"]["document"] == "https://example.com/files/report"
+
+
+def test_wrong_kind_of_file_object_is_refused(bot):
+    with pytest.raises(ValueError, match="send_document"):
+        bot.send_photo(1, DocumentFile.from_dict(DOC_FILE))
+    with pytest.raises(ValueError, match="send_photo"):
+        bot.send_document(1, PhotoFile.from_dict(PHOTO_FILE))
+
+
+def test_raw_server_path_suggests_file_id(bot):
+    with pytest.raises(FileNotFoundError, match="file_id"):
+        bot.send_photo(1, "photos/6b1db919ba1a32.31647447.jpg")
+    with pytest.raises(FileNotFoundError, match="file_id"):
+        bot.send_document(1, "documents/a1b2c3d4e5f60718.pdf")
+
+
+def test_local_file_wins_over_file_id_lookalike(bot, server, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ABCDEFGHIJKLMNOPQRST").write_bytes(b"\x89PNG\r\n\x1a\nxx")
+    bot.send_photo(1, "ABCDEFGHIJKLMNOPQRST")
+    assert "_multipart" in server.last("sendPhoto")["params"]
+
+
+def test_get_file(bot, server):
+    server.queue("getFile", {"ok": True, "result": {**PHOTO_FILE, "file_path": FILE_PATH}})
+    info = bot.get_file(PhotoFile.from_dict(PHOTO_FILE))
+    assert isinstance(info, File) and info.file_path == FILE_PATH
+    assert server.last("getFile")["params"]["file_id"] == PHOTO_FILE["file_id"]
+
+
+def _file_server(server, content=b"\xff\xd8\xffJPEGDATA", status=200, error=None):
+    """getFile through the FakeServer, then the binary download endpoint."""
+    server.queue("getFile", {"ok": True, "result": {**PHOTO_FILE, "file_path": FILE_PATH}})
+    downloads = []
+
+    def handler(request):
+        if "/bot-api/file/" in request.url.path:
+            downloads.append(request)
+            if error is not None:
+                return httpx.Response(error[0], json={"ok": False, "error_code": error[0], "description": error[1]})
+            return httpx.Response(status, content=content, headers={"content-type": "image/jpeg"})
+        return server.handler(request)
+
+    return handler, downloads
+
+
+def test_download_to_bytes_path_and_stream(server, tmp_path):
+    import io
+
+    from chaapar import Bot
+    handler, downloads = _file_server(server)
+    with Bot(TOKEN, client=httpx.Client(transport=httpx.MockTransport(handler))) as b:
+        assert b.download(PHOTO_FILE["file_id"]) == b"\xff\xd8\xffJPEGDATA"
+        req = downloads[-1]
+        assert req.url.path == f"/bot-api/file/{FILE_PATH}"
+        assert req.headers["authorization"] == f"Bearer {TOKEN}" and TOKEN not in str(req.url)
+        # a File with file_path skips getFile; a directory gets the file's own name
+        known = File.from_dict({**PHOTO_FILE, "file_path": FILE_PATH})
+        calls = len(server.requests)
+        path = b.download(known, tmp_path)
+        assert path == tmp_path / f"{PHOTO_FILE['file_id']}.jpg" and path.read_bytes().startswith(b"\xff\xd8")
+        assert len(server.requests) == calls
+        target = b.download(known, tmp_path / "x.jpg")
+        assert target.read_bytes() == b"\xff\xd8\xffJPEGDATA"
+        buf = io.BytesIO()
+        assert b.download(known, buf) is buf and buf.getvalue() == b"\xff\xd8\xffJPEGDATA"
+
+
+def test_download_from_message_shortcut(server):
+    from chaapar import Bot
+    handler, _ = _file_server(server)
+    with Bot(TOKEN, client=httpx.Client(transport=httpx.MockTransport(handler))) as b:
+        msg = Update.from_dict(PHOTO_UPDATE, bot=b).message
+        assert msg.download() == b"\xff\xd8\xffJPEGDATA"
+        server.queue("getFile", {"ok": True, "result": {**PHOTO_FILE, "file_path": FILE_PATH}})
+        assert msg.photo_file.download() == b"\xff\xd8\xffJPEGDATA"
+
+
+def test_download_errors_and_no_partial_file(server, tmp_path):
+    from chaapar import Bot
+    handler, _ = _file_server(server, error=(403, "Bot has no access to this file"))
+    with Bot(TOKEN, client=httpx.Client(transport=httpx.MockTransport(handler))) as b:
+        with pytest.raises(Forbidden):
+            b.download(PHOTO_FILE["file_id"], tmp_path / "a.jpg")
+        assert not (tmp_path / "a.jpg").exists()
+    server.queue("getFile", {"ok": False, "error_code": 404, "description": "File not found (message deleted)"})
+    with Bot(TOKEN, client=httpx.Client(transport=httpx.MockTransport(server.handler))) as b:
+        with pytest.raises(NotFound):
+            b.download("AXAAAAAAAAAPJukAAAAAAA8fGSlY")
+        with pytest.raises(TypeError):
+            b.download(123)
+
+
+def test_download_retries_rate_limit(server):
+    from chaapar import Bot
+    state = {"n": 0}
+
+    def handler(request):
+        if "/bot-api/file/" in request.url.path:
+            state["n"] += 1
+            if state["n"] == 1:
+                return httpx.Response(429, json={"ok": False, "error_code": 429, "description": "Too Many Requests",
+                                                 "parameters": {"retry_after": 0, "limit": "per_minute"}})
+            return httpx.Response(200, content=b"ok")
+        return server.handler(request)
+
+    with Bot(TOKEN, client=httpx.Client(transport=httpx.MockTransport(handler))) as b:
+        assert b.download(File.from_dict({**PHOTO_FILE, "file_path": FILE_PATH})) == b"ok"
+    with Bot(TOKEN, retry_on_rate_limit=False, client=httpx.Client(transport=httpx.MockTransport(handler))) as b:
+        state["n"] = 0
+        with pytest.raises(TooManyRequests):
+            b.download(File.from_dict({**PHOTO_FILE, "file_path": FILE_PATH}))
+
+
+async def test_async_get_file_and_download(server, tmp_path):
+    from chaapar import AsyncBot
+    handler, downloads = _file_server(server, content=b"\x89PNG-async")
+    async with AsyncBot(TOKEN, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))) as b:
+        assert await b.download(PHOTO_FILE["file_id"]) == b"\x89PNG-async"
+        path = await b.download(File.from_dict({**PHOTO_FILE, "file_path": FILE_PATH}), tmp_path / "p.png")
+        assert path.read_bytes() == b"\x89PNG-async"
+        msg = Update.from_dict(PHOTO_UPDATE, bot=b).message
+        server.queue("getFile", {"ok": True, "result": {**PHOTO_FILE, "file_path": FILE_PATH}})
+        assert await msg.download() == b"\x89PNG-async"
+        await b.send_photo(1, msg.photo_file)
+        assert server.last("sendPhoto")["params"]["photo"] == PHOTO_FILE["file_id"]

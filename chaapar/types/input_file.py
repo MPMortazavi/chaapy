@@ -1,4 +1,7 @@
-"""Files to upload with ``sendPhoto`` / ``sendDocument`` (multipart only)."""
+"""Files to upload with ``sendPhoto`` / ``sendDocument`` (multipart).
+
+A ``file_id`` or a public URL is sent without uploading; see ``BaseBot.send_photo``.
+"""
 from __future__ import annotations
 
 import io
@@ -87,11 +90,13 @@ def to_input_file(value: Union[InputFile, str, "os.PathLike[str]", bytes, Binary
     if isinstance(value, (str, os.PathLike)):
         text = str(value)
         if text.startswith(("http://", "https://")):
-            raise ValueError("Chaapar does not support sending files by URL; upload the file content instead")
+            raise ValueError("A URL is not a local file: pass it to send_photo/send_document directly "
+                             "and the Chaapar server downloads it")
         if not Path(text).is_file():
             raise FileNotFoundError(
-                f"File not found: {text!r}. Note: 'photo'/'document' values of received messages are "
-                "paths on the Chaapar server and cannot be sent again; upload the file content instead"
+                f"File not found: {text!r}. To send a file the bot received, pass its file_id "
+                "(e.g. message.photo_file.file_id or message.document_file); the string "
+                "'photo'/'document' fields are paths on the Chaapar server and cannot be sent"
             )
         return FSInputFile(value)
     if isinstance(value, io.IOBase) or hasattr(value, "read"):

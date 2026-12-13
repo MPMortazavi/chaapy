@@ -103,9 +103,9 @@ def test_send_document_bytes_and_buffered(bot, server):
     assert msg.document_name == "inv.pdf"
 
 
-def test_send_photo_url_rejected(bot):
-    with pytest.raises(ValueError):
-        bot.send_photo(1, "https://example.com/a.jpg")
+def test_send_photo_url_is_sent_as_value(bot, server):
+    bot.send_photo(1, "https://example.com/a.jpg")
+    assert server.last("sendPhoto")["params"]["photo"] == "https://example.com/a.jpg"
 
 
 def test_forward_edit_delete(bot, server):
