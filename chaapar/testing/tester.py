@@ -131,6 +131,15 @@ class _TesterBase:
             update = Update.from_dict(dict(update), bot=self.bot)
         elif getattr(update, "_bot", None) is None:
             update.as_(self.bot)
+        message = update.message
+        if message is not None:  # files in the update can be fetched with getFile / download
+            for kind, item in (("photo", message.photo_file), ("document", message.document_file),
+                               ("document", message.video), ("document", message.voice),
+                               ("document", message.audio)):
+                if item is not None:
+                    self.bot._register_payload_file(kind, item.to_dict())
+            for item in message.media or []:
+                self.bot._register_payload_file("photo" if item.type == "photo" else "document", item.to_dict())
         chat = update.chat
         if chat is not None and chat.type:
             self._chat_types[chat.id] = chat.type
@@ -177,6 +186,19 @@ class _TesterBase:
                 return self.updates.callback(button["callback_data"], message_id=message.message_id, **kwargs)
         raise LookupError(f"No inline button with text {text!r} in the messages sent by the bot")
 
+    def _with_content(self, payload: Dict[str, Any], content: Optional[bytes]) -> Dict[str, Any]:
+        """Store ``content`` for the file of a fake update, so ``bot.download`` returns it."""
+        if content is not None:
+            msg = payload["message"]
+            kind, meta = ("photo", msg["photo_file"]) if msg.get("photo_file") else ("document", msg["document_file"])
+            meta = dict(meta)
+            meta["file_size"] = len(content)
+            msg["photo_file" if kind == "photo" else "document_file"] = meta
+            self.bot.add_file(content, kind=kind, file_id=meta["file_id"], file_name=meta.get("file_name"),
+                              mime_type=meta.get("mime_type"), width=meta.get("width"),
+                              height=meta.get("height"), file_unique_id=meta.get("file_unique_id"))
+        return payload
+
     def _workflow(self) -> Dict[str, Any]:
         return {**self.dp.workflow_data, **self.workflow_data, "bots": (self.bot,), "bot": self.bot,
                 "dispatcher": self.dp}
@@ -219,12 +241,15 @@ class BotTester(_TesterBase):
     def send_command(self, command: str, args: Optional[str] = None, **kwargs: Any) -> FeedResult:
         return self.feed(self.updates.command(command, args, **kwargs))
 
-    def send_photo(self, caption: Optional[str] = None, **kwargs: Any) -> FeedResult:
-        return self.feed(self.updates.photo(caption, **kwargs))
+    def send_photo(self, caption: Optional[str] = None, *, content: Optional[bytes] = None,
+                   **kwargs: Any) -> FeedResult:
+        """The user sends a photo; ``content`` is what ``bot.download`` returns for it."""
+        return self.feed(self._with_content(self.updates.photo(caption, **kwargs), content))
 
-    def send_document(self, document_name: str = "file.pdf", caption: Optional[str] = None,
-                      **kwargs: Any) -> FeedResult:
-        return self.feed(self.updates.document(document_name, caption, **kwargs))
+    def send_document(self, document_name: str = "file.pdf", caption: Optional[str] = None, *,
+                      content: Optional[bytes] = None, **kwargs: Any) -> FeedResult:
+        """The user sends a file (``media_type="video"``... for other kinds)."""
+        return self.feed(self._with_content(self.updates.document(document_name, caption, **kwargs), content))
 
     def send_location(self, lat: float = 35.6892, lng: float = 51.389, **kwargs: Any) -> FeedResult:
         return self.feed(self.updates.location(lat, lng, **kwargs))
@@ -298,12 +323,14 @@ class AsyncBotTester(_TesterBase):
     async def send_command(self, command: str, args: Optional[str] = None, **kwargs: Any) -> FeedResult:
         return await self.feed(self.updates.command(command, args, **kwargs))
 
-    async def send_photo(self, caption: Optional[str] = None, **kwargs: Any) -> FeedResult:
-        return await self.feed(self.updates.photo(caption, **kwargs))
+    async def send_photo(self, caption: Optional[str] = None, *, content: Optional[bytes] = None,
+                         **kwargs: Any) -> FeedResult:
+        return await self.feed(self._with_content(self.updates.photo(caption, **kwargs), content))
 
-    async def send_document(self, document_name: str = "file.pdf", caption: Optional[str] = None,
-                            **kwargs: Any) -> FeedResult:
-        return await self.feed(self.updates.document(document_name, caption, **kwargs))
+    async def send_document(self, document_name: str = "file.pdf", caption: Optional[str] = None, *,
+                            content: Optional[bytes] = None, **kwargs: Any) -> FeedResult:
+        return await self.feed(self._with_content(self.updates.document(document_name, caption, **kwargs),
+                                                  content))
 
     async def send_location(self, lat: float = 35.6892, lng: float = 51.389, **kwargs: Any) -> FeedResult:
         return await self.feed(self.updates.location(lat, lng, **kwargs))

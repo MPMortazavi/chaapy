@@ -234,3 +234,97 @@ async def test_async_get_file_and_download(server, tmp_path):
         assert await msg.download() == b"\x89PNG-async"
         await b.send_photo(1, msg.photo_file)
         assert server.last("sendPhoto")["params"]["photo"] == PHOTO_FILE["file_id"]
+
+
+# ---- testing toolkit ----------------------------------------------------------
+import inspect  # noqa: E402
+
+from chaapar import Dispatcher, F  # noqa: E402
+from chaapar.exceptions import BadRequest  # noqa: E402
+from chaapar.testing import AsyncBotTester, AsyncMockBot, BotTester, MockBot, UpdateFactory  # noqa: E402
+
+
+async def _maybe(value):
+    return await value if inspect.isawaitable(value) else value
+
+
+@pytest.fixture(params=["sync", "async"])
+def mock(request):
+    return MockBot() if request.param == "sync" else AsyncMockBot()
+
+
+async def test_mock_send_returns_file_objects_and_resend_by_file_id(mock):
+    sent = await _maybe(mock.send_photo(1, b"\x89PNG\r\n\x1a\nimg", caption="عکس"))
+    assert sent.caption == "عکس" and sent.photo_file.file_id and sent.photo_file.mime_type == "image/png"
+    again = await _maybe(mock.send_photo(2, sent.photo_file))
+    assert mock.last_call().params["photo"] == sent.photo_file.file_id and not mock.last_call().files
+    assert again.photo_file.file_unique_id == sent.photo_file.file_unique_id and again.caption is None
+    assert mock.last_message.photo_file.file_id == sent.photo_file.file_id
+    doc = await _maybe(mock.send_document(1, b"%PDF", document_name="a.pdf"))
+    assert doc.document_file.file_name == "a.pdf" and doc.document_file.file_size == 4
+    with pytest.raises(BadRequest, match="sendPhoto"):
+        await _maybe(mock.send_document(1, sent.photo_file.file_id))
+    with pytest.raises(BadRequest, match="not refer to a photo"):
+        await _maybe(mock.send_photo(1, doc.document_file.file_id))
+    url = await _maybe(mock.send_photo(1, "https://example.com/p.jpg"))
+    assert mock.last_call().params["photo"] == "https://example.com/p.jpg" and url.photo_file.file_id
+
+
+async def test_mock_get_file_and_download(mock, tmp_path):
+    sent = await _maybe(mock.send_document(1, b"a,b\n", document_name="r.csv"))
+    info = await _maybe(mock.get_file(sent.document_file.file_id))
+    assert info.file_path.startswith("documents/") and info.file_path.endswith(".csv")
+    assert await _maybe(mock.download(sent.document_file)) == b"a,b\n"
+    path = await _maybe(mock.download(info, tmp_path))
+    assert path.name.endswith(".csv") and path.read_bytes() == b"a,b\n"
+    # getFile is called only when the File has no file_path yet
+    assert [c.method for c in mock.calls_of("getFile", "downloadFile")] == [
+        "getFile", "getFile", "downloadFile", "downloadFile"]
+    stored = mock.add_file(b"hello", kind="document", file_name="h.txt")
+    assert await _maybe(mock.download(stored["file_id"])) == b"hello"
+    assert await _maybe(mock.download("unknown-file-id-0000")) == b""  # unknown ids are accepted
+    mock.queue_error("downloadFile", 403, "Bot has no access to this file")
+    with pytest.raises(Exception, match="no access"):
+        await _maybe(mock.download(stored["file_id"]))
+
+
+def test_factory_file_updates():
+    f = UpdateFactory()
+    photo = f.photo("زیرنویس")["message"]
+    assert photo["photo_file"]["file_id"].startswith("test-photo-") and photo["caption"] == "زیرنویس"
+    assert f.photo()["message"]["text"] is None and f.photo()["message"]["caption"] is None
+    assert f.text("")["message"]["text"] is None
+    video = Update.from_dict(f.video()).message
+    assert video.video.file_id == video.document_file.file_id and video.media_type == "video"
+    voice = Update.from_dict(f.voice(duration=9)).message
+    assert voice.voice.duration == 9 and voice.content_type == "document"
+    assert Update.from_dict(f.audio()).message.audio.file_name == "song.mp3"
+    album = Update.from_dict(f.album()).message
+    assert album.content_type == "album" and len(album.media) == 2
+
+
+def test_tester_download_user_photo():
+    dp = Dispatcher()
+
+    @dp.message(F.photo_file)
+    def got_photo(message, bot):
+        data = bot.download(message.photo_file)
+        message.answer(f"{len(data)} bytes")
+        bot.send_photo(message.chat.id, message.photo_file, caption="برگشت")
+
+    tester = BotTester(dp)
+    result = tester.send_photo(content=b"\xff\xd8\xff" + b"x" * 7)
+    assert result.texts == ["10 bytes", "برگشت"]
+    assert result.calls_of("sendPhoto")[0].params["photo"] == result.update.message.photo_file.file_id
+
+
+async def test_async_tester_download_document():
+    dp = Dispatcher()
+
+    @dp.message(F.document_file)
+    async def got_doc(message):
+        data = await message.download()
+        await message.answer(data.decode())
+
+    tester = AsyncBotTester(dp)
+    assert (await tester.send_document("notes.txt", content=b"salam")).text == "salam"

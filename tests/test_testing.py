@@ -139,7 +139,8 @@ async def test_convenience_results_are_opt_in(cls):
 async def test_every_method_has_a_documented_default(any_bot):
     b = any_bot
     photo = await _maybe(b.send_photo(1, b"\x89PNG\r\n\x1a\nxx", caption="عکس"))
-    assert photo.photo.startswith("photos/") and photo.caption is None  # the server returns no text
+    assert photo.photo.startswith("photos/") and photo.text is None  # the server returns no text
+    assert photo.caption == "عکس" and photo.photo_file.file_id  # but caption and photo_file (API 2026-12-13)
     assert b.last_message.caption == "عکس"
     assert b.last_call().files["photo"][0] == "photo.png" and b.last_call().files["photo"][1].startswith(b"\x89PNG")
     doc = await _maybe(b.send_document(1, b"%PDF", document_name="invoice.pdf"))

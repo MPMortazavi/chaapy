@@ -8,7 +8,10 @@ Bot API (or with a response / error you queued).
 from __future__ import annotations
 
 import datetime as _dt
+import itertools
 import json
+import mimetypes
+import os
 import re
 import threading
 from collections import deque
@@ -16,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ..client.async_bot import AsyncBot
-from ..client.base import FileValue, Parser, _plain
+from ..client.base import FILE_ID_RE, FileValue, Parser, _DownloadSink, _plain
 from ..client.sync_bot import Bot
 from ..exceptions import _ERRORS, ChaaparAPIError, TooManyRequests, error_from_response
 from ..types import ChatAction, Message
@@ -95,9 +98,12 @@ class CallRecord:
             data["text"] = self.text
             data["reply_to"] = self.params.get("reply_to")
             data["reply_markup"] = self.reply_markup
-        for key in ("date", "photo", "document", "document_name", "edited_at"):
+        for key in ("date", "photo", "document", "document_name", "edited_at", "photo_file", "document_file"):
             if result.get(key) is not None:
                 data[key] = result[key]
+        if _norm(self.method) in ("sendphoto", "senddocument"):
+            data["caption"] = self.params.get("caption")
+            data["media_type"] = "photo" if _norm(self.method) == "sendphoto" else "document"
         if "document_name" not in data and self.params.get("document_name") is not None:
             data["document_name"] = self.params["document_name"]
         return Message.from_dict(data, bot=self._bot)
@@ -187,6 +193,84 @@ class MockBotMixin:
         self._message_id = 0
         self.webhook_url = ""
         self.commands: List[Dict[str, str]] = []
+        self.files: Dict[str, Dict[str, Any]] = {}
+        self._file_ids = itertools.count(1)
+
+    # ---- files ------------------------------------------------------------
+    def add_file(self, content: bytes = b"", *, kind: str = "document", file_id: Optional[str] = None,
+                 file_name: Optional[str] = None, mime_type: Optional[str] = None,
+                 width: Optional[int] = None, height: Optional[int] = None,
+                 duration: Optional[int] = None, file_unique_id: Optional[str] = None) -> Dict[str, Any]:
+        """Make a file reachable by ``getFile`` / ``download`` and return its file object.
+
+        ``kind`` is ``"photo"`` or ``"document"`` (``"video"``, ``"voice"`` and ``"audio"``
+        count as documents). Files the bot sends are added automatically, and a bot
+        tester adds the files of the updates it feeds. Unknown ``file_id`` values are
+        accepted too: ``getFile`` answers with a made-up path and ``download`` returns
+        ``b""``.
+        """
+        with self._lock:
+            n = next(self._file_ids)
+            if file_id is None:
+                file_id = f"mock-{'photo' if kind == 'photo' else 'file'}-{self.id:d}-{n:08d}"  # type: ignore[attr-defined]
+            meta: Dict[str, Any] = {
+                "file_id": file_id,
+                "file_unique_id": file_unique_id or f"mock-u{n:010d}",
+                "file_size": len(content),
+                "mime_type": mime_type or (mimetypes.guess_type(file_name or "")[0] if file_name else None)
+                or ("image/jpeg" if kind == "photo" else "application/octet-stream"),
+            }
+            if kind == "photo":
+                meta["width"], meta["height"] = width, height
+            else:
+                meta["file_name"] = file_name
+                if duration is not None:
+                    meta["duration"] = duration
+            meta = {k: v for k, v in meta.items() if v is not None}
+            folder = "photos" if kind == "photo" else "documents"
+            ext = _ext(file_name or "") or (".jpg" if kind == "photo" else "")
+            self.files[file_id] = {"kind": "photo" if kind == "photo" else "document", "meta": meta,
+                                   "content": bytes(content), "file_path": f"{folder}/{file_id}{ext}"}
+            return dict(meta)
+
+    def _register_payload_file(self, kind: str, meta: Any) -> None:
+        """Remember a file object seen in an update (bot testers call this)."""
+        if not isinstance(meta, dict) or not meta.get("file_id"):
+            return
+        with self._lock:
+            if meta["file_id"] in self.files:
+                return
+            ext = _ext(str(meta.get("file_name") or "")) or (".jpg" if kind == "photo" else "")
+            folder = "photos" if kind == "photo" else "documents"
+            self.files[meta["file_id"]] = {"kind": kind, "meta": dict(meta), "content": b"",
+                                           "file_path": f"{folder}/{meta['file_id']}{ext}"}
+
+    def _file_from_send(self, method: str, kind: str, p: Dict[str, Any],
+                        uploads: Dict[str, Tuple[str, bytes, str]]) -> Dict[str, Any]:
+        field_name = "photo" if kind == "photo" else "document"
+        if field_name in uploads:
+            name, content, mime = uploads[field_name]
+            return self.add_file(content, kind=kind, file_name=p.get("document_name") or name, mime_type=mime)
+        value = str(p.get(field_name) or "")
+        if value.lower().startswith(("http://", "https://")):
+            name = os.path.basename(value.split("?", 1)[0].rstrip("/")) or field_name
+            return self.add_file(b"", kind=kind, file_name=p.get("document_name") or name)
+        known = self.files.get(value)
+        if known is not None:
+            if self.validate and kind == "photo" and known["kind"] != "photo":
+                raise _bad(method, "file_id does not refer to a photo")
+            if self.validate and kind != "photo" and known["kind"] == "photo":
+                raise _bad(method, "file_id refers to a photo; use sendPhoto")
+            meta = dict(known["meta"])
+            if kind != "photo" and p.get("document_name"):
+                meta["file_name"] = p["document_name"]
+            return meta
+        if self.validate and not FILE_ID_RE.match(value):
+            raise _bad(method, "Invalid file_id")
+        meta = {"file_id": value}
+        self._register_payload_file(kind, {**meta, "file_name": p.get("document_name")}
+                                    if kind != "photo" else meta)
+        return dict(self.files[value]["meta"]) if value in self.files else meta
 
     # ---- ids ------------------------------------------------------------
     def next_message_id(self) -> int:
@@ -309,6 +393,20 @@ class MockBotMixin:
             return response(dict(params))
         return response
 
+    def _mock_download_path(self, file: Any) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        return self._download_target(file)  # type: ignore[attr-defined]
+
+    @staticmethod
+    def _finish_download(content: Any, destination: Any, file_path: str, file_name: Optional[str]) -> Any:
+        name = os.path.basename(file_name or "") or os.path.basename(file_path) or "file"
+        sink = _DownloadSink(destination, name)
+        try:
+            sink.write(bytes(content or b""))
+        except BaseException:
+            sink.abort()
+            raise
+        return sink.finish()
+
     # ---- documented default results -------------------------------------
     def _check_text(self, method: str, text: Any, name: str = "text", required: bool = True) -> None:
         if not self.validate:
@@ -329,19 +427,43 @@ class MockBotMixin:
                 self._check_text(method, p.get("text"))
             else:
                 self._check_text(method, p.get("caption"), "caption", required=False)
+            file_meta = None
+            if key == "sendphoto":
+                file_meta = self._file_from_send(method, "photo", p, uploads)
+            elif key == "senddocument":
+                file_meta = self._file_from_send(method, "document", p, uploads)
             result: Dict[str, Any] = {"message_id": self.next_message_id(), "chat_id": target}
             if key == "sendphoto":
                 result["photo"] = f"photos/mock_{result['message_id']}.jpg"
+                result["photo_file"] = file_meta
             elif key == "senddocument":
-                upload = uploads["document"][0] if "document" in uploads else "document"
+                upload = (file_meta or {}).get("file_name") or "document"
                 result["document"] = f"documents/mock_{result['message_id']}{_ext(upload)}"
                 result["document_name"] = p.get("document_name") or upload
+                result["document_file"] = file_meta
+            if key != "sendmessage":
+                caption = p.get("caption")
+                result["caption"] = str(caption) if caption not in (None, "") else None
             if not self.minimal_results:
                 result["date"] = _now()
                 text = p.get("text", p.get("caption"))
                 if text is not None:
                     result["text"] = str(text)
             return result
+        if key == "getfile":
+            file_id = str(p.get("file_id") or "")
+            if not file_id:
+                raise _bad(method, 'Parameter "file_id" is required')
+            known = self.files.get(file_id)
+            if known is None:
+                return {"file_id": file_id, "file_path": f"documents/{file_id}"}
+            return {**known["meta"], "file_path": known["file_path"]}
+        if key == "downloadfile":
+            path = str(p.get("file_path") or "")
+            for item in self.files.values():
+                if item["file_path"] == path:
+                    return item["content"]
+            return b""
         if key == "forwardmessage":
             result = {"message_id": self.next_message_id(), "chat_id": p.get("chat_id")}
             if not self.minimal_results:
@@ -479,6 +601,18 @@ class MockBot(MockBotMixin, Bot):
     ) -> Any:
         return self._mock_call(method, params, files, parser)
 
+    def download(self, file: Any, destination: Any = None, *, timeout: Optional[float] = None) -> Any:
+        """Like :meth:`Bot.download`, offline: ``getFile`` and ``downloadFile`` are recorded
+        calls, and the content is what :meth:`add_file` (or a sent upload) stored."""
+        file_id, file_path, file_name = self._mock_download_path(file)
+        if file_path is None:
+            info = self.get_file(file_id)
+            file_path, file_name = info.file_path, file_name or info.file_name
+        content = self._mock_call("downloadFile", {"file_path": file_path}, None, None)
+        return self._finish_download(content, destination, file_path, file_name)
+
+    download_file = download
+
 
 class AsyncMockBot(MockBotMixin, AsyncBot):
     """Async :class:`~chaapar.AsyncBot` that never uses the network (same API as :class:`MockBot`)."""
@@ -498,6 +632,17 @@ class AsyncMockBot(MockBotMixin, AsyncBot):
         timeout: Optional[float] = None,
     ) -> Any:
         return self._mock_call(method, params, files, parser)
+
+    async def download(self, file: Any, destination: Any = None, *, timeout: Optional[float] = None) -> Any:
+        """Like :meth:`AsyncBot.download`, offline (see :meth:`MockBot.download`)."""
+        file_id, file_path, file_name = self._mock_download_path(file)
+        if file_path is None:
+            info = await self.get_file(file_id)
+            file_path, file_name = info.file_path, file_name or info.file_name
+        content = self._mock_call("downloadFile", {"file_path": file_path}, None, None)
+        return self._finish_download(content, destination, file_path, file_name)
+
+    download_file = download
 
 
 __all__ = ["MockBot", "AsyncMockBot", "MockBotMixin", "CallRecord", "MESSAGE_METHODS", "DEFAULT_BOT_ID"]
