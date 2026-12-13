@@ -4,6 +4,8 @@
 
 A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) — sync **and** async.
 
+📖 **مستندات کامل (فارسی):** [mpmortazavi.github.io/chaapy](https://mpmortazavi.github.io/chaapy/) · Documentation
+
 - ✅ همهٔ متدهای Bot API چاپار با تایپ کامل، از جمله `getFile` و دانلود فایل
 - 📎 فایل‌ها: آپلود، ارسال دوباره با `file_id`، ارسال با لینک، و دانلود با `bot.download(...)`
 - ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)

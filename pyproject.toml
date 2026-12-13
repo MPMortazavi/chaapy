@@ -31,10 +31,13 @@ chaapar = "chaapar.cli:main"
 aiohttp = ["aiohttp>=3.8"]
 redis = ["redis>=4.2"]
 dev = ["pytest>=7", "pytest-asyncio>=0.21", "aiohttp>=3.8"]
+docs = ["mkdocs-material>=9.5,<10"]
 
 [project.urls]
 Homepage = "https://github.com/MPMortazavi/chaapy"
-Documentation = "https://docs.chaapar.ir"
+Documentation = "https://mpmortazavi.github.io/chaapy/"
+"Chaapar Bot API" = "https://docs.chaapar.ir"
+Changelog = "https://mpmortazavi.github.io/chaapy/reference/changelog/"
 
 [tool.hatch.build.targets.wheel]
 packages = ["chaapar"]

@@ -1,0 +1,146 @@
+site_name: chaapy
+site_description: مستندات chaapy، کتابخانهٔ پایتون برای ساخت ربات روی پیام‌رسان چاپار (sync و async)
+site_author: Mohammad Parsa Mortazavi
+site_url: https://mpmortazavi.github.io/chaapy/
+repo_url: https://github.com/MPMortazavi/chaapy
+repo_name: MPMortazavi/chaapy
+edit_uri: edit/main/docs/
+copyright: chaapy · MIT License · لوگوی چاپار متعلق به پیام‌رسان چاپار است
+
+exclude_docs: |
+  snippets/
+  requirements.txt
+
+theme:
+  name: material
+  language: fa
+  direction: rtl
+  logo: assets/chaapar-logo-white.svg
+  favicon: assets/chaapar-logo-dark.svg
+  font:
+    text: Vazirmatn
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil-outline
+    view: material/eye-outline
+    admonition:
+      tip: material/lightbulb-on-outline
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: حالت تاریک
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: حالت روشن
+  features:
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - content.tooltips
+    - content.action.edit
+    - content.action.view
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/MPMortazavi/chaapy
+      name: chaapy در گیت‌هاب
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/chaapy/
+      name: chaapy در PyPI
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      permalink_title: پیوند به این بخش
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - خانه: index.md
+  - شروع:
+      - نصب: getting-started/installation.md
+      - شروع سریع: getting-started/quickstart.md
+      - مفاهیم پایه: getting-started/concepts.md
+  - راهنما:
+      - کلاینت Bot و متدها: guide/bot.md
+      - انواع و میانبرها: guide/types.md
+      - فایل‌ها: guide/files.md
+      - Dispatcher و Router: guide/dispatcher.md
+      - فیلترها: guide/filters.md
+      - کیبوردها و CallbackData: guide/keyboards.md
+      - FSM و ذخیره‌سازی: guide/fsm.md
+      - میدل‌ویرها و ضداسپم: guide/middlewares.md
+      - خطاها و گزارش خطا: guide/errors.md
+      - ترتیب و هم‌زمانی: guide/concurrency.md
+      - Polling و وب‌هوک: guide/polling-webhook.md
+  - ابزارها:
+      - ارسال همگانی: tools/broadcast.md
+      - صفحه‌بندی و منو: tools/pagination-menu.md
+      - فهرست خودکار دستورها: tools/commands.md
+      - چندزبانه (i18n): tools/i18n.md
+      - نمایش وضعیت (ChatActionSender): tools/chat-action.md
+      - تست ربات: tools/testing.md
+      - خط فرمان (CLI): tools/cli.md
+  - آموزش‌ها:
+      - tutorials/index.md
+      - ربات فروشگاه: tutorials/shop-bot.md
+      - ربات مدیریت گروه: tutorials/moderation-bot.md
+      - ربات فایل: tutorials/file-bot.md
+  - مرجع:
+      - نکته‌های مخصوص چاپار: reference/chaapar-notes.md
+      - پرسش‌های پرتکرار: reference/faq.md
+      - تغییرات نسخه‌ها: reference/changelog.md

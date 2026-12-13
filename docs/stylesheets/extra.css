@@ -1,0 +1,239 @@
+/* chaapy docs — brand palette from the Chaapar logo (navy #172033) and Chaapar's violet accent */
+
+:root {
+  --chaapy-navy: #172033;
+  --chaapy-navy-2: #22304d;
+  --chaapy-violet: #6d4aff;
+  --chaapy-violet-soft: rgba(109, 74, 255, 0.1);
+  --chaapy-radius: 14px;
+}
+
+/* ---------- light ---------- */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: var(--chaapy-navy);
+  --md-primary-fg-color--light: var(--chaapy-navy-2);
+  --md-primary-fg-color--dark: #0f1624;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.75);
+  --md-accent-fg-color: var(--chaapy-violet);
+  --md-accent-fg-color--transparent: var(--chaapy-violet-soft);
+  --md-typeset-a-color: #5536e8;
+  --md-default-bg-color: #fbfbfe;
+  --md-code-bg-color: #f4f3fb;
+  --md-code-fg-color: #2a2840;
+  --md-typeset-mark-color: rgba(109, 74, 255, 0.18);
+  --chaapy-card-bg: #ffffff;
+  --chaapy-card-border: #e6e3f3;
+  --chaapy-hero-bg:
+    radial-gradient(900px 380px at 15% -20%, rgba(109, 74, 255, 0.22), transparent 65%),
+    radial-gradient(700px 320px at 95% 120%, rgba(23, 32, 51, 0.16), transparent 60%),
+    linear-gradient(180deg, #f3f1ff 0%, #fbfbfe 100%);
+}
+
+/* ---------- dark ---------- */
+[data-md-color-scheme="slate"] {
+  --md-hue: 248;
+  --md-primary-fg-color: #141826;
+  --md-primary-fg-color--light: #1d2234;
+  --md-primary-fg-color--dark: #0d1019;
+  --md-primary-bg-color: #eceaf8;
+  --md-primary-bg-color--light: rgba(236, 234, 248, 0.7);
+  --md-accent-fg-color: #a58bff;
+  --md-accent-fg-color--transparent: rgba(165, 139, 255, 0.12);
+  --md-typeset-a-color: #b7a3ff;
+  --md-default-bg-color: #0f111a;
+  --md-code-bg-color: #171a27;
+  --md-code-fg-color: #e3e1f3;
+  --md-typeset-mark-color: rgba(165, 139, 255, 0.25);
+  --chaapy-card-bg: #151826;
+  --chaapy-card-border: #262a3d;
+  --chaapy-hero-bg:
+    radial-gradient(900px 380px at 15% -20%, rgba(124, 92, 246, 0.28), transparent 65%),
+    radial-gradient(700px 320px at 95% 120%, rgba(60, 90, 160, 0.18), transparent 60%),
+    linear-gradient(180deg, #151829 0%, #0f111a 100%);
+}
+
+/* ---------- typography ---------- */
+.md-typeset {
+  font-size: 0.82rem;
+  line-height: 1.85;
+}
+.md-typeset h1 { font-weight: 800; letter-spacing: 0; }
+.md-typeset h2 { font-weight: 700; }
+.md-typeset h3 { font-weight: 700; }
+.md-header__title { font-weight: 700; }
+.md-header__button.md-logo img { height: 1.6rem; }
+
+/* ---------- code always left-to-right ---------- */
+.md-typeset pre,
+.md-typeset pre > code,
+.md-typeset .highlight,
+.md-typeset .highlighttable,
+.md-typeset kbd,
+.md-typeset .mermaid {
+  direction: ltr;
+  text-align: left;
+}
+.md-typeset code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-ligatures: none;
+}
+.md-typeset pre > code { unicode-bidi: plaintext; }
+/* Persian strings inside code keep their own shaping */
+.md-typeset .highlight .s1,
+.md-typeset .highlight .s2,
+.md-typeset .highlight .c1,
+.md-typeset .highlight .sd { unicode-bidi: plaintext; }
+.md-typeset .highlight { border-radius: 10px; }
+.md-typeset pre > code { border-radius: 10px; }
+.md-typeset .md-code__nav,
+.md-typeset .md-clipboard { left: 0.5em; right: auto; }
+.md-typeset .highlight span.filename {
+  direction: ltr;
+  text-align: left;
+  border-radius: 10px 10px 0 0;
+  font-family: var(--md-code-font-family);
+  font-size: 0.75em;
+}
+.md-typeset .highlight span.filename + pre > code { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* code annotations: the bubble text is Persian */
+.md-typeset .md-annotation__index { direction: ltr; }
+.md-tooltip__inner, .md-typeset .md-annotation .md-tooltip { direction: rtl; text-align: right; }
+
+/* ---------- admonitions / tables / tabs ---------- */
+.md-typeset .admonition,
+.md-typeset details {
+  border-radius: 12px;
+  border-width: 0;
+  border-inline-start-width: 4px;
+  box-shadow: 0 1px 2px rgba(20, 16, 60, 0.05);
+  font-size: 0.78rem;
+}
+.md-typeset .admonition-title,
+.md-typeset summary { font-weight: 700; }
+.md-typeset table:not([class]) {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--chaapy-card-border);
+  font-size: 0.74rem;
+}
+.md-typeset table:not([class]) th {
+  background: var(--md-accent-fg-color--transparent);
+  font-weight: 700;
+  text-align: start;
+}
+.md-typeset table:not([class]) td { text-align: start; vertical-align: top; }
+.md-typeset .tabbed-labels > label { font-weight: 600; }
+
+/* ---------- mermaid ---------- */
+.md-typeset .mermaid {
+  background: var(--chaapy-card-bg);
+  border: 1px solid var(--chaapy-card-border);
+  border-radius: var(--chaapy-radius);
+  padding: 1rem 0.5rem;
+  margin: 1.2em 0;
+}
+
+/* ---------- home hero ---------- */
+.chaapy-hero {
+  position: relative;
+  margin: -1rem -0.8rem 2rem;
+  padding: 3rem 1.6rem 2.6rem;
+  border-radius: 0 0 22px 22px;
+  background: var(--chaapy-hero-bg);
+  border-bottom: 1px solid var(--chaapy-card-border);
+  text-align: center;
+  overflow: hidden;
+}
+.chaapy-hero__logo {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 1rem;
+  padding: 16px;
+  border-radius: 24px;
+  background: linear-gradient(145deg, #22304d, #172033);
+  box-shadow: 0 10px 30px rgba(23, 32, 51, 0.35), 0 0 0 6px rgba(109, 74, 255, 0.12);
+}
+.chaapy-hero__logo img { width: 100%; height: 100%; display: block; }
+.md-typeset .chaapy-hero h1 {
+  margin: 0 0 0.3rem;
+  font-size: 2.6rem;
+  font-weight: 900;
+  color: var(--md-default-fg-color);
+}
+.chaapy-hero__tagline {
+  font-size: 1.05rem;
+  color: var(--md-default-fg-color--light);
+  margin: 0 auto 1.4rem;
+  max-width: 34rem;
+}
+.chaapy-hero__install {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  direction: ltr;
+  font-family: var(--md-code-font-family);
+  font-size: 0.85rem;
+  padding: 0.55rem 1.1rem;
+  border-radius: 999px;
+  background: var(--chaapy-card-bg);
+  border: 1px solid var(--chaapy-card-border);
+  box-shadow: 0 4px 18px rgba(20, 16, 60, 0.08);
+  margin-bottom: 1.4rem;
+}
+.chaapy-hero__install .prompt { color: var(--md-accent-fg-color); user-select: none; }
+.chaapy-hero__actions { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: center; }
+.md-typeset .chaapy-hero__actions .md-button {
+  border-radius: 999px;
+  padding: 0.5em 1.4em;
+  font-weight: 700;
+  margin: 0;
+}
+.md-typeset .chaapy-hero__actions .md-button--primary {
+  background: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+  color: #fff;
+}
+.chaapy-hero__badges { margin-top: 1.2rem; font-size: 0.72rem; color: var(--md-default-fg-color--light); }
+.chaapy-hero__badges span {
+  display: inline-block;
+  margin: 0.2rem 0.25rem;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  background: var(--md-accent-fg-color--transparent);
+}
+
+/* ---------- cards ---------- */
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid > .card {
+  border-radius: var(--chaapy-radius);
+  border: 1px solid var(--chaapy-card-border);
+  background: var(--chaapy-card-bg);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.md-typeset .grid.cards > ul > li:hover,
+.md-typeset .grid > .card:hover {
+  transform: translateY(-2px);
+  border-color: var(--md-accent-fg-color);
+  box-shadow: 0 10px 28px rgba(109, 74, 255, 0.14);
+}
+.md-typeset .grid.cards .twemoji.lg { color: var(--md-accent-fg-color); }
+
+/* step badges for tutorials */
+.md-typeset .chaapy-step {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0 0.45em;
+  margin-inline-end: 0.35em;
+  border-radius: 999px;
+  background: var(--md-accent-fg-color);
+  color: #fff;
+  text-align: center;
+  font-size: 0.8em;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .chaapy-hero { margin: -1rem -0.8rem 1.5rem; padding: 2.2rem 1rem 2rem; }
+  .md-typeset .chaapy-hero h1 { font-size: 2rem; }
+}
