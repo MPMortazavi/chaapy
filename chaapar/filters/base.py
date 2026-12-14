@@ -282,16 +282,24 @@ class CommandStart(Command):
 
 
 class ChatTypeFilter(Filter):
-    """``ChatTypeFilter("private")`` / ``ChatTypeFilter("group", "channel")``."""
+    """``ChatTypeFilter("private")`` / ``ChatTypeFilter("group", "channel")``.
+
+    On an inline query it checks ``chat_type`` (``"sender"``, ``"private"``,
+    ``"group"`` or ``"channel"``); a ``via_inline`` button press never matches.
+    """
 
     def __init__(self, *chat_types: str) -> None:
         self.chat_types = frozenset(chat_types)
 
     def __call__(self, event: Any, **data: Any) -> bool:
+        if getattr(event, "via_inline", False):  # the chat of an inline message is never revealed
+            return False
         chat = getattr(event, "chat", None)
         if chat is None:
             msg = getattr(event, "message", None)
             chat = getattr(msg, "chat", None)
+        if chat is None and isinstance(getattr(event, "chat_type", None), str):
+            return event.chat_type in self.chat_types  # InlineQuery: where the user is typing
         ctype = getattr(chat, "type", None)
         if ctype is None and chat is not None:
             # webhook payloads carry only chat.id; positive private ids can't be told apart
@@ -309,8 +317,18 @@ class ContentTypeFilter(Filter):
         return getattr(event, "content_type", None) in self.content_types
 
 
+def _event_text(event: Any) -> Any:
+    """Message ``text``, callback ``data`` or inline ``query``."""
+    text = getattr(event, "text", None)
+    if text is None:
+        text = getattr(event, "data", None)
+    if text is None:
+        text = getattr(event, "query", None)
+    return text
+
+
 class Text(Filter):
-    """Text matching helper (also checks callback ``data``).
+    """Text matching helper (also checks callback ``data`` and inline ``query``).
 
     >>> Text("سلام")                 # equals
     >>> Text(["hi", "hello"], ignore_case=True)
@@ -340,9 +358,7 @@ class Text(Filter):
         self.ignore_case = ignore_case
 
     def __call__(self, event: Any, **data: Any) -> bool:
-        text = getattr(event, "text", None)
-        if text is None:
-            text = getattr(event, "data", None)
+        text = _event_text(event)
         if not isinstance(text, str):
             return False
         if self.ignore_case:
@@ -359,15 +375,13 @@ class Text(Filter):
 
 
 class Regexp(Filter):
-    """Regex on text / callback data; injects ``match``."""
+    """Regex on text / callback data / inline query; injects ``match``."""
 
     def __init__(self, pattern: Union[str, Pattern[str]], flags: int = 0) -> None:
         self.pattern = re.compile(pattern, flags) if isinstance(pattern, str) else pattern
 
     def __call__(self, event: Any, **data: Any) -> FilterResult:
-        text = getattr(event, "text", None)
-        if text is None:
-            text = getattr(event, "data", None)
+        text = _event_text(event)
         if not isinstance(text, str):
             return False
         m = self.pattern.search(text)

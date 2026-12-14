@@ -13,9 +13,13 @@ class Router:
     ... async def start(message): ...
     >>> @router.callback_query(F.data == "buy")
     ... async def buy(query): ...
+    >>> @router.channel_post(F.text)
+    ... async def post(message): ...
+    >>> @router.inline_query()
+    ... async def inline(query): ...
     """
 
-    EVENTS = ("message", "callback_query")
+    EVENTS = ("message", "channel_post", "callback_query", "inline_query")
 
     def __init__(self, *, name: Optional[str] = None) -> None:
         self.name = name or hex(id(self))
@@ -23,11 +27,15 @@ class Router:
         self.sub_routers: List["Router"] = []
 
         self.message = EventObserver(self, "message")
+        self.channel_post = EventObserver(self, "channel_post")
         self.callback_query = EventObserver(self, "callback_query")
+        self.inline_query = EventObserver(self, "inline_query")
         self.errors = EventObserver(self, "errors")
         self.observers: Dict[str, EventObserver] = {
             "message": self.message,
+            "channel_post": self.channel_post,
             "callback_query": self.callback_query,
+            "inline_query": self.inline_query,
             "errors": self.errors,
         }
         self.startup = SimpleEventObserver()

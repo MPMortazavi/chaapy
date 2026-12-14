@@ -116,7 +116,8 @@ def _bind_middleware(mw: Middleware, nxt: Callable[[Any, Dict[str, Any]], Awaita
 
 
 class EventObserver:
-    """``router.message``, ``router.callback_query``, ``router.errors``.
+    """``router.message``, ``router.channel_post``, ``router.callback_query``,
+    ``router.inline_query``, ``router.errors``.
 
     Use as a decorator: ``@router.message(F.text == "hi")``.
     """

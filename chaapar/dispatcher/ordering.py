@@ -35,21 +35,27 @@ def raw_order_key(bot: Any, payload: Any) -> Optional[Hashable]:
     if not isinstance(payload, dict):
         return None
     bot_id = getattr(bot, "id", id(bot))
-    event = payload.get("message")
-    if not isinstance(event, dict):
+    chat: Any = None
+    user: Any = None
+    for name in ("message", "channel_post"):
+        event = payload.get(name)
+        if isinstance(event, dict):
+            chat, user = event.get("chat"), event.get("from")
+            break
+    else:
         query = payload.get("callback_query")
-        if not isinstance(query, dict):
-            return None
-        message = query.get("message")
-        chat = message.get("chat") if isinstance(message, dict) else None
-        if isinstance(chat, dict) and chat.get("id") is not None:
-            return (bot_id, "chat", chat["id"])
-        user = query.get("from")
-        return (bot_id, "user", user["id"]) if isinstance(user, dict) and user.get("id") is not None else None
-    chat = event.get("chat")
+        if isinstance(query, dict):
+            message = query.get("message")
+            if isinstance(message, dict) and not query.get("via_inline"):  # via_inline: chat.id is 0
+                chat = message.get("chat")
+            user = query.get("from")
+        else:
+            inline = payload.get("inline_query")
+            if not isinstance(inline, dict):
+                return None
+            user = inline.get("from")
     if isinstance(chat, dict) and chat.get("id") is not None:
         return (bot_id, "chat", chat["id"])
-    user = event.get("from")
     return (bot_id, "user", user["id"]) if isinstance(user, dict) and user.get("id") is not None else None
 
 
