@@ -18,6 +18,8 @@ class ChatType:
     PRIVATE = "private"
     GROUP = "group"
     CHANNEL = "channel"
+    #: only in ``inline_query.chat_type``: the user types in their private chat with the bot itself
+    SENDER = "sender"
 
 
 class ChatAction:
@@ -59,6 +61,27 @@ class User(ChaaparObject):
 
 
 @dataclass
+class BotRights(ChaaparObject):
+    """``getChat`` ``bot_rights``: what this bot may do in a group or channel.
+
+    Bots are never admins; owners/admins grant these rights in the app. Without
+    ``can_read_all_messages`` the bot is in privacy mode (in a group it only gets
+    commands, mentions of itself and replies to its messages; in a channel it gets
+    no posts). ``can_post_messages`` / ``can_edit_messages`` are for channels only.
+    """
+
+    can_read_all_messages: bool = False
+    can_post_messages: bool = False
+    can_edit_messages: bool = False
+    can_delete_messages: bool = False
+    can_pin_messages: bool = False
+    can_restrict_members: bool = False
+    can_invite_users: bool = False
+    can_change_info: bool = False
+    can_promote_members: bool = False
+
+
+@dataclass
 class Chat(ChaaparObject):
     id: int
     type: Optional[str] = None
@@ -72,6 +95,16 @@ class Chat(ChaaparObject):
     is_channel: Optional[bool] = None
     is_verified: Optional[bool] = None
     is_public: Optional[bool] = None
+    # groups / channels (getChat, v4.44.0)
+    bot_rights: Optional[BotRights] = None
+    privacy_mode: Optional[bool] = None
+    e2ee: Optional[bool] = None
+
+    @classmethod
+    def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        if isinstance(data.get("bot_rights"), dict):
+            data["bot_rights"] = BotRights.from_dict(data["bot_rights"])
+        return data
 
     @property
     def is_private(self) -> bool:
@@ -208,6 +241,8 @@ class Message(ChaaparObject):
     voice: Optional[Voice] = None
     audio: Optional[Audio] = None
     media: Optional[List[MediaItem]] = None
+    #: v4.44.0: sent in an end-to-end encrypted chat and decrypted for the bot by the server
+    e2ee: Optional[bool] = None
 
     @classmethod
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -310,64 +345,111 @@ class Message(ChaaparObject):
         parts = self.text.split(maxsplit=1)  # type: ignore[union-attr]
         return parts[1].strip() if len(parts) > 1 else ""
 
+    @property
+    def is_inline(self) -> bool:
+        """``True`` for the message of a ``via_inline`` button press.
+
+        Such a message was sent by a user "via" the bot in inline mode: the bot is not
+        told its chat (``chat.id`` is ``0``) and cannot answer in, edit or delete it.
+        """
+        return bool(getattr(self, "_via_inline", False)) or self.chat.id == 0
+
+    def _chat_id_for(self, action: str) -> int:
+        if self.is_inline:
+            from ..exceptions import InlineMessageError
+            raise InlineMessageError(
+                f"Cannot {action} a message sent via inline mode: the bot does not know its chat "
+                "(callback_query.via_inline is true); answer the button press with query.answer() instead"
+            )
+        return self.chat.id
+
     # shortcuts ---------------------------------------------------------
     def answer(self, text: str, reply_markup: Optional[ReplyMarkup] = None, **kwargs: Any) -> Any:
         """Send a message to the same chat."""
-        return self.bot.send_message(chat_id=self.chat.id, text=text, reply_markup=reply_markup, **kwargs)
+        return self.bot.send_message(chat_id=self._chat_id_for("answer"), text=text, reply_markup=reply_markup,
+                                     **kwargs)
 
     def reply(self, text: str, reply_markup: Optional[ReplyMarkup] = None, **kwargs: Any) -> Any:
         """Reply to this message."""
         return self.bot.send_message(
-            chat_id=self.chat.id, text=text, reply_to=self.message_id, reply_markup=reply_markup, **kwargs
+            chat_id=self._chat_id_for("reply to"), text=text, reply_to=self.message_id, reply_markup=reply_markup,
+            **kwargs
         )
 
     def answer_photo(self, photo: "InputFile | str | bytes", caption: Optional[str] = None, **kwargs: Any) -> Any:
-        return self.bot.send_photo(chat_id=self.chat.id, photo=photo, caption=caption, **kwargs)
+        return self.bot.send_photo(chat_id=self._chat_id_for("answer"), photo=photo, caption=caption, **kwargs)
 
     def reply_photo(self, photo: "InputFile | str | bytes", caption: Optional[str] = None, **kwargs: Any) -> Any:
         return self.bot.send_photo(
-            chat_id=self.chat.id, photo=photo, caption=caption, reply_to=self.message_id, **kwargs
+            chat_id=self._chat_id_for("reply to"), photo=photo, caption=caption, reply_to=self.message_id, **kwargs
         )
 
     def answer_document(self, document: "InputFile | str | bytes", caption: Optional[str] = None, **kwargs: Any) -> Any:
-        return self.bot.send_document(chat_id=self.chat.id, document=document, caption=caption, **kwargs)
+        return self.bot.send_document(chat_id=self._chat_id_for("answer"), document=document, caption=caption,
+                                      **kwargs)
 
     def reply_document(self, document: "InputFile | str | bytes", caption: Optional[str] = None, **kwargs: Any) -> Any:
         return self.bot.send_document(
-            chat_id=self.chat.id, document=document, caption=caption, reply_to=self.message_id, **kwargs
+            chat_id=self._chat_id_for("reply to"), document=document, caption=caption, reply_to=self.message_id,
+            **kwargs
         )
 
     def answer_chat_action(self, action: str = ChatAction.TYPING, ttl: Optional[int] = None) -> Any:
-        return self.bot.send_chat_action(chat_id=self.chat.id, action=action, ttl=ttl)
+        return self.bot.send_chat_action(chat_id=self._chat_id_for("send a chat action to"), action=action, ttl=ttl)
 
     def edit_text(self, text: str, reply_markup: Optional[ReplyMarkup] = None) -> Any:
-        """Edit this message (only messages sent by the bot itself)."""
+        """Edit this message (only messages sent by the bot itself).
+
+        Without ``reply_markup`` the message keeps its buttons; a new ``reply_markup``
+        replaces them.
+        """
         return self.bot.edit_message(
-            chat_id=self.chat.id, message_id=self.message_id, text=text, reply_markup=reply_markup
+            chat_id=self._chat_id_for("edit"), message_id=self.message_id, text=text, reply_markup=reply_markup
         )
 
     def delete(self) -> Any:
-        return self.bot.delete_message(chat_id=self.chat.id, message_id=self.message_id)
+        return self.bot.delete_message(chat_id=self._chat_id_for("delete"), message_id=self.message_id)
 
     def forward(self, chat_id: int) -> Any:
-        return self.bot.forward_message(chat_id=chat_id, from_chat_id=self.chat.id, message_id=self.message_id)
+        return self.bot.forward_message(chat_id=chat_id, from_chat_id=self._chat_id_for("forward"),
+                                        message_id=self.message_id)
 
 
 @dataclass
 class CallbackQuery(ChaaparObject):
+    """A press on an inline button with ``callback_data``.
+
+    ``via_inline`` is ``True`` when the button is on a message a user sent "via" the
+    bot in inline mode: then ``message.chat.id`` is ``0`` (the chat is not revealed)
+    and the bot can only :meth:`answer` the press; ``message.edit_text()``,
+    ``message.delete()``, ``message.answer()``... raise
+    :class:`~chaapar.exceptions.InlineMessageError`.
+    """
+
     id: str
     from_user: Optional[User] = None
     message: Optional[Message] = None
     data: Optional[str] = None
+    via_inline: bool = False
 
     @classmethod
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
         if data.get("id") is not None:
             data["id"] = str(data["id"])
+        data["via_inline"] = bool(data.get("via_inline"))
         if isinstance(data.get("from_user"), dict):
             data["from_user"] = User.from_dict(data["from_user"])
-        if isinstance(data.get("message"), dict):
-            data["message"] = Message.from_dict(data["message"])
+        message = data.get("message")
+        if isinstance(message, dict):
+            if data["via_inline"]:
+                message = dict(message)
+                message.setdefault("message_id", 0)
+                if not isinstance(message.get("chat"), dict):
+                    message["chat"] = {"id": 0}
+            message = Message.from_dict(message)
+            if data["via_inline"]:
+                object.__setattr__(message, "_via_inline", True)
+            data["message"] = message
         return data
 
     def answer(self, text: Optional[str] = None, show_alert: bool = False) -> Any:
@@ -377,30 +459,135 @@ class CallbackQuery(ChaaparObject):
 
 
 @dataclass
+class InputTextMessageContent(ChaaparObject):
+    """The message an inline result sends: ``message_text`` (1-4096 characters)."""
+
+    message_text: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not isinstance(self.message_text, str):  # lazy translated texts and the like
+            self.message_text = str(self.message_text)
+
+
+@dataclass
+class InlineQueryResultArticle(ChaaparObject):
+    """An inline result (the only type the server supports: ``article``).
+
+    >>> InlineQueryResultArticle(id="1", title="سلام!", input_message_content="سلام 👋")
+
+    :param id: unique among the results of one answer, 1-64 bytes.
+    :param title: shown in the result list (up to 128 characters).
+    :param input_message_content: the text the user sends when choosing the result
+        (:class:`InputTextMessageContent` or a plain string, up to 4096 characters).
+    :param description: optional second line (up to 256 characters).
+    :param reply_markup: optional inline keyboard attached to the sent message.
+        Presses on it arrive as callback queries with ``via_inline=True``.
+    """
+
+    id: str
+    title: str
+    input_message_content: InputTextMessageContent
+    description: Optional[str] = None
+    reply_markup: Optional[Union[InlineKeyboardMarkup, Dict[str, Any]]] = None
+    type: str = "article"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.id = str(self.id)
+        if not isinstance(self.title, str):
+            self.title = str(self.title)
+        if self.description is not None and not isinstance(self.description, str):
+            self.description = str(self.description)
+        content = self.input_message_content
+        if isinstance(content, dict):
+            self.input_message_content = InputTextMessageContent.from_dict(content)
+        elif not isinstance(content, InputTextMessageContent):
+            self.input_message_content = InputTextMessageContent(message_text=str(content))
+        if isinstance(self.reply_markup, dict) and isinstance(self.reply_markup.get("inline_keyboard"), list):
+            self.reply_markup = InlineKeyboardMarkup.from_dict(self.reply_markup)
+
+
+@dataclass
+class InlineQuery(ChaaparObject):
+    """``@your_bot query`` typed by a user in any chat (inline mode, v4.45.0).
+
+    Answer it with :meth:`answer` (``answerInlineQuery``). The chat is never revealed:
+    ``chat_type`` is ``"sender"`` (the user's private chat with this bot),
+    ``"private"``, ``"group"`` or ``"channel"``. ``offset`` is empty for the first
+    page and the ``next_offset`` of your previous answer for "more results".
+    """
+
+    id: str
+    from_user: Optional[User] = None
+    query: str = ""
+    offset: str = ""
+    chat_type: Optional[str] = None
+
+    @classmethod
+    def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        if data.get("id") is not None:
+            data["id"] = str(data["id"])
+        if isinstance(data.get("from_user"), dict):
+            data["from_user"] = User.from_dict(data["from_user"])
+        if data.get("query") is None:
+            data["query"] = ""
+        if data.get("offset") is None:
+            data["offset"] = ""
+        return data
+
+    def answer(
+        self,
+        results: Any,
+        cache_time: Optional[int] = None,
+        is_personal: Optional[bool] = None,
+        next_offset: Optional[str] = None,
+    ) -> Any:
+        """Shortcut for ``bot.answer_inline_query(self.id, ...)``."""
+        return self.bot.answer_inline_query(
+            self.id, results, cache_time=cache_time, is_personal=is_personal, next_offset=next_offset
+        )
+
+
+@dataclass
 class Update(ChaaparObject):
+    """One item of ``getUpdates`` (or a webhook body): exactly one event key is set."""
+
     update_id: int
     message: Optional[Message] = None
     callback_query: Optional[CallbackQuery] = None
+    channel_post: Optional[Message] = None
+    inline_query: Optional[InlineQuery] = None
+
+    EVENT_TYPES = ("message", "channel_post", "callback_query", "inline_query")
 
     @classmethod
     def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(data.get("message"), dict):
             data["message"] = Message.from_dict(data["message"])
+        if isinstance(data.get("channel_post"), dict):
+            data["channel_post"] = Message.from_dict(data["channel_post"])
         if isinstance(data.get("callback_query"), dict):
             data["callback_query"] = CallbackQuery.from_dict(data["callback_query"])
+        if isinstance(data.get("inline_query"), dict):
+            data["inline_query"] = InlineQuery.from_dict(data["inline_query"])
         return data
 
     @property
     def event_type(self) -> str:
-        if self.message is not None:
-            return "message"
-        if self.callback_query is not None:
-            return "callback_query"
+        """``"message"``, ``"channel_post"``, ``"callback_query"``, ``"inline_query"`` or ``"unknown"``."""
+        for name in self.EVENT_TYPES:
+            if getattr(self, name) is not None:
+                return name
         return "unknown"
 
     @property
     def event(self) -> Optional[ChaaparObject]:
-        return self.message if self.message is not None else self.callback_query
+        for name in self.EVENT_TYPES:
+            value = getattr(self, name)
+            if value is not None:
+                return value  # type: ignore[no-any-return]
+        return None
 
     @property
     def from_user(self) -> Optional[User]:
@@ -409,10 +596,14 @@ class Update(ChaaparObject):
 
     @property
     def chat(self) -> Optional[Chat]:
+        """The event's chat; ``None`` for inline queries and ``via_inline`` button presses."""
         if self.message is not None:
             return self.message.chat
-        if self.callback_query is not None and self.callback_query.message is not None:
-            return self.callback_query.message.chat
+        if self.channel_post is not None:
+            return self.channel_post.chat
+        query = self.callback_query
+        if query is not None and query.message is not None and not query.via_inline:
+            return query.message.chat
         return None
 
 
@@ -428,6 +619,8 @@ class BotInfo(ChaaparObject):
     id: int
     username: Optional[str] = None
     name: Optional[str] = None
+    #: inline mode is on (``/setinline`` in BotFather)
+    supports_inline_queries: Optional[bool] = None
 
 
 @dataclass
@@ -489,8 +682,9 @@ class ClearedUpdates(ChaaparObject):
 
 __all__ = [
     "ChatType", "ChatAction", "ContentType", "ReplyMarkup",
-    "User", "Chat", "Location", "File", "PhotoFile", "DocumentFile", "Video", "Voice", "Audio",
-    "MediaItem", "ForwardFrom", "Message", "CallbackQuery", "Update",
+    "User", "Chat", "BotRights", "Location", "File", "PhotoFile", "DocumentFile", "Video", "Voice", "Audio",
+    "MediaItem", "ForwardFrom", "Message", "CallbackQuery", "InlineQuery",
+    "InlineQueryResultArticle", "InputTextMessageContent", "Update",
     "BotInfo", "ChatActionResult", "WebhookInfo", "BanResult", "PromoteResult",
     "RestrictResult", "BotCommand", "ClearedUpdates",
 ]

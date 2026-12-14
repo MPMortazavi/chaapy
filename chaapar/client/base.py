@@ -28,6 +28,7 @@ from ..types import (
     ClearedUpdates,
     DocumentFile,
     File,
+    InlineQueryResultArticle,
     Message,
     PhotoFile,
     PromoteResult,
@@ -462,7 +463,11 @@ class BaseBot:
         text: str,
         reply_markup: Optional[ReplyMarkup] = None,
     ) -> Any:
-        """``editMessage``: edit the text (and optionally buttons) of the bot's own message."""
+        """``editMessage``: edit the text (and optionally buttons) of the bot's own message.
+
+        Without ``reply_markup`` the message keeps its current buttons; a ``reply_markup``
+        replaces them.
+        """
         params = {"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup}
         return self._call("editMessage", params, parser=self._bind(Message))
 
@@ -547,11 +552,54 @@ class BaseBot:
         params = {"callback_query_id": str(callback_query_id), "text": text, "show_alert": show_alert or None}
         return self._call("answerCallbackQuery", params, parser=lambda r: _flag(r, "answered"))
 
+    def answer_inline_query(
+        self,
+        inline_query_id: Union[str, int],
+        results: Iterable[Union[InlineQueryResultArticle, Dict[str, Any]]],
+        cache_time: Optional[int] = None,
+        is_personal: Optional[bool] = None,
+        next_offset: Optional[str] = None,
+    ) -> Any:
+        """``answerInlineQuery``: answer an ``inline_query`` (inline mode). Returns ``True``.
+
+        :param inline_query_id: ``inline_query.id``.
+        :param results: up to 50 :class:`~chaapar.types.InlineQueryResultArticle`
+            (or plain dicts in the API shape); an empty list shows no results.
+        :param cache_time: seconds the server answers the same query from its cache
+            (server default 300, max 3600).
+        :param is_personal: cache the answer only for this user.
+        :param next_offset: sent back as ``inline_query.offset`` when the user asks for
+            more results (max 64 bytes); empty or ``None`` means no more pages.
+        """
+        if isinstance(results, (str, bytes, dict, InlineQueryResultArticle)) or not isinstance(results, Iterable):
+            raise TypeError("results must be a list of InlineQueryResultArticle (or dicts)")
+        items: List[Dict[str, Any]] = []
+        for result in results:
+            if isinstance(result, InlineQueryResultArticle):
+                items.append(result.to_dict())
+            elif isinstance(result, dict):
+                items.append(_plain(result))
+            else:
+                raise TypeError(f"Unsupported inline result: {type(result).__name__} "
+                                "(use InlineQueryResultArticle or a dict)")
+        params = {
+            "inline_query_id": str(inline_query_id),
+            "results": items,
+            "cache_time": cache_time,
+            "is_personal": is_personal,
+            "next_offset": next_offset,
+        }
+        return self._call("answerInlineQuery", params, parser=bool)
+
     # ------------------------------------------------------------------
     # 👥 chats & members
     # ------------------------------------------------------------------
     def get_chat(self, chat_id: int) -> Any:
-        """``getChat``. Returns :class:`Chat`."""
+        """``getChat``. Returns :class:`Chat`.
+
+        For groups and channels the result also has ``bot_rights``
+        (:class:`~chaapar.types.BotRights`), ``privacy_mode`` and ``e2ee``.
+        """
         return self._call("getChat", {"chat_id": chat_id}, parser=self._bind(Chat))
 
     def ban_chat_member(self, chat_id: int, user_id: int) -> Any:
@@ -575,7 +623,11 @@ class BaseBot:
         can_promote_members: Optional[bool] = None,
         moderator: Optional[bool] = None,
     ) -> Any:
-        """``promoteChatMember``: promote, edit rights or demote (all ``can_*`` False)."""
+        """``promoteChatMember``: promote, edit rights or demote (all ``can_*`` False).
+
+        Bots cannot be promoted (the server answers with an API error); their rights
+        are granted by chat admins in the app (see ``getChat`` ``bot_rights``).
+        """
         params = {
             "chat_id": chat_id,
             "user_id": user_id,

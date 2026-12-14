@@ -17,6 +17,15 @@ class ChaaparNetworkError(ChaaparError):
     """The request could not reach the server (timeout, DNS, connection...)."""
 
 
+class InlineMessageError(ChaaparError, RuntimeError):
+    """A shortcut needs the chat of a message sent via inline mode.
+
+    The message of a ``via_inline`` button press has ``chat.id == 0``: the bot is not
+    told the chat, so it cannot answer in it, edit or delete that message. Raised
+    locally, before any request is made.
+    """
+
+
 class ChaaparAPIError(ChaaparError):
     """The Bot API answered with ``ok: false``."""
 
@@ -60,11 +69,13 @@ class NotFound(ChaaparAPIError):
 
 
 class EncryptedChatError(ChaaparAPIError):
-    """409: the target chat is end-to-end encrypted."""
+    """409: end-to-end encryption of the chat is not ready yet (no member has set it
+    up), or the message is older than the chat's encryption and cannot be edited."""
 
 
 class EncryptedMessageError(ChaaparAPIError):
-    """422: E2EE messages cannot be edited or forwarded by the server."""
+    """422: this kind of end-to-end encrypted message cannot be edited or forwarded
+    (e.g. an album, a checklist, or a non-text message for editing)."""
 
 
 class TooManyRequests(ChaaparAPIError):
@@ -121,6 +132,7 @@ def error_from_response(method: str, payload: Dict[str, Any], status: int = 0) -
 __all__ = [
     "ChaaparError",
     "ChaaparNetworkError",
+    "InlineMessageError",
     "ChaaparAPIError",
     "BadRequest",
     "Unauthorized",
