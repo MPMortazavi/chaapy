@@ -30,6 +30,8 @@ _SECRET = "0" * 32
 # methods whose call creates (or edits) a message shown in a chat
 MESSAGE_METHODS = ("sendMessage", "sendPhoto", "sendDocument", "forwardMessage", "editMessage")
 
+_UNSET: Any = object()
+
 _COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _RIGHTS = ("can_change_info", "can_delete_messages", "can_pin_messages", "can_invite_users",
            "can_restrict_members", "can_promote_members")
@@ -53,6 +55,7 @@ class CallRecord:
     result: Any = None
     error: Optional[BaseException] = None
     _bot: Any = field(default=None, repr=False, compare=False)
+    _shown_markup: Any = field(default=_UNSET, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -71,8 +74,21 @@ class CallRecord:
 
     @property
     def reply_markup(self) -> Optional[Dict[str, Any]]:
+        """The ``reply_markup`` sent with this call (``None`` when it had none)."""
         markup = self.params.get("reply_markup")
         return markup if isinstance(markup, dict) else None
+
+    @property
+    def shown_markup(self) -> Optional[Dict[str, Any]]:
+        """The keyboard the message shows after this call.
+
+        Same as :attr:`reply_markup`, except for an ``editMessage`` without
+        ``reply_markup``: like the real server, the message keeps the buttons it had.
+        """
+        if self._shown_markup is not _UNSET:
+            return self._shown_markup if isinstance(self._shown_markup, dict) else None
+        return self.reply_markup
+
 
     @property
     def message(self) -> Optional[Message]:
@@ -97,7 +113,7 @@ class CallRecord:
         else:
             data["text"] = self.text
             data["reply_to"] = self.params.get("reply_to")
-            data["reply_markup"] = self.reply_markup
+            data["reply_markup"] = self.shown_markup
         for key in ("date", "photo", "document", "document_name", "edited_at", "photo_file", "document_file"):
             if result.get(key) is not None:
                 data[key] = result[key]
@@ -109,8 +125,11 @@ class CallRecord:
         return Message.from_dict(data, bot=self._bot)
 
     def inline_buttons(self) -> List[Dict[str, Any]]:
-        """All inline buttons of ``reply_markup`` (flattened, as dicts)."""
-        markup = self.reply_markup or {}
+        """All inline buttons the message shows after this call (flattened, as dicts).
+
+        See :attr:`shown_markup`: an edit without ``reply_markup`` keeps the buttons.
+        """
+        markup = self.shown_markup or {}
         rows = markup.get("inline_keyboard") or []
         return [b for row in rows if isinstance(row, list) for b in row if isinstance(b, dict)]
 
@@ -184,6 +203,7 @@ class MockBotMixin:
                     validate: bool, minimal_results: bool) -> None:
         self.bot_username = username
         self.bot_name = name
+        self._markups: Dict[Tuple[Any, Any], Optional[Dict[str, Any]]] = {}
         self.validate = validate
         self.minimal_results = minimal_results
         self.calls = []
@@ -370,7 +390,26 @@ class MockBotMixin:
                 record.error = e
                 raise
             record.result = result
+            self._track_markup(record)
             return parser(result) if parser else result
+
+    def _track_markup(self, record: CallRecord) -> None:
+        """Remember each message's keyboard: an edit without ``reply_markup`` keeps it."""
+        key = _norm(record.method)
+        if key not in _MESSAGE_METHODS_NORM:
+            return
+        result = record.result if isinstance(record.result, dict) else {}
+        if key == "editmessage":
+            msg_key = _message_key(record.params.get("chat_id"), record.params.get("message_id"))
+            with self._lock:
+                if "reply_markup" in record.params:
+                    self._markups[msg_key] = record.reply_markup
+                else:
+                    record._shown_markup = self._markups.get(msg_key)
+            return
+        msg_key = _message_key(result.get("chat_id", record.chat_id), result.get("message_id"))
+        with self._lock:
+            self._markups[msg_key] = record.reply_markup if key != "forwardmessage" else None
 
     def _respond(self, method: str, params: Dict[str, Any], uploads: Dict[str, Tuple[str, bytes, str]]) -> Any:
         key = _norm(method)
@@ -560,6 +599,15 @@ def _validate_commands(method: str, commands: List[Dict[str, Any]]) -> None:
         if command in seen:
             raise _bad(method, f"Duplicate command: {command}")
         seen.add(command)
+
+
+def _message_key(chat_id: Any, message_id: Any) -> Tuple[Any, Any]:
+    def norm(value: Any) -> Any:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return value
+    return norm(chat_id), norm(message_id)
 
 
 _DEFAULT = object()

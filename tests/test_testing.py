@@ -21,6 +21,7 @@ from chaapar.types import (
     Chat,
     ChatActionResult,
     ClearedUpdates,
+    InlineKeyboardMarkup,
     Message,
     PromoteResult,
     RestrictResult,
@@ -658,8 +659,9 @@ async def test_callbacks_buttons_and_answers(mode):
     edit = pressed.calls_of("editMessage")[0]
     assert edit.params["message_id"] == menu_msg.message_id and edit.params["chat_id"] == 5
     assert pressed.text == "ممنون" and tester.last_message.message_id == menu_msg.message_id
-    with pytest.raises(LookupError):  # the edit removed the keyboard
+    with pytest.raises(ValueError):  # an edit without reply_markup keeps the keyboard
         await _maybe(tester.press_button("سایت"))
+    assert tester.last_message.reply_markup == menu_msg.reply_markup
     with pytest.raises(LookupError):
         await _maybe(tester.press_button("ناموجود"))
 
@@ -969,10 +971,88 @@ def test_press_button_ignores_buttons_removed_by_an_edit():
     @dp.callback_query(F.data == "one")
     def one(query):
         query.answer()
-        query.message.edit_text("تمام")  # buttons removed
+        query.message.edit_text("تمام", reply_markup=InlineKeyboardMarkup())  # buttons replaced by none
 
     tester = BotTester(dp)
     tester.send_text("/menu")
     assert tester.press_button("یک").text == "تمام"
     with pytest.raises(LookupError):
         tester.press_button("یک")
+
+
+def _menu_dp():
+    dp = Dispatcher()
+
+    @dp.message(Command("menu"))
+    def menu(message):
+        kb = InlineKeyboardBuilder()
+        kb.button(text="یک", callback_data="one")
+        kb.button(text="دو", callback_data="two")
+        message.answer("منو", reply_markup=kb.as_markup())
+
+    @dp.callback_query(F.data == "one")
+    def one(query):
+        query.answer()
+        query.message.edit_text("یک انتخاب شد")  # no reply_markup: the buttons stay
+
+    @dp.callback_query(F.data == "two")
+    def two(query):
+        query.answer()
+        kb = InlineKeyboardBuilder()
+        kb.button(text="سه", callback_data="three")
+        query.message.edit_text("دو", reply_markup=kb.as_markup())  # replaces the buttons
+
+    return dp
+
+
+def test_press_button_keeps_buttons_after_edit_without_reply_markup():
+    """Regression: the real server keeps the keyboard when editMessage has no reply_markup."""
+    tester = BotTester(_menu_dp())
+    menu = tester.send_text("/menu").message
+    first = tester.press_button("یک")
+    assert first.text == "یک انتخاب شد"
+    edit = first.calls_of("editMessage")[0]
+    assert edit.reply_markup is None  # nothing was sent...
+    assert edit.shown_markup == menu.reply_markup  # ...and the message still shows its buttons
+    assert first.message.reply_markup == menu.reply_markup
+    assert tester.last_message.reply_markup == menu.reply_markup
+    again = tester.press_button("یک")  # still pressable
+    assert again.text == "یک انتخاب شد" and again.update.callback_query.message.message_id == menu.message_id
+    replaced = tester.press_button("دو")
+    assert [b["text"] for b in replaced.calls_of("editMessage")[0].inline_buttons()] == ["سه"]
+    with pytest.raises(LookupError):
+        tester.press_button("یک")  # replaced by the new keyboard
+
+
+async def test_async_press_button_keeps_buttons_after_edit():
+    dp = Dispatcher()
+
+    @dp.message(Command("menu"))
+    async def menu(message):
+        kb = InlineKeyboardBuilder()
+        kb.button(text="یک", callback_data="one")
+        await message.answer("منو", reply_markup=kb.as_markup())
+
+    @dp.callback_query(F.data == "one")
+    async def one(query):
+        await query.answer()
+        await query.message.edit_text("بعد")
+
+    tester = AsyncBotTester(dp)
+    await tester.send_text("/menu")
+    assert (await tester.press_button("یک")).text == "بعد"
+    assert (await tester.press_button("یک")).text == "بعد"
+
+
+def test_edit_keeps_markup_with_queued_results_and_raw_json():
+    bot = MockBot()
+    sent = bot.send_message(1, "x", reply_markup='{"inline_keyboard":[[{"text":"a","callback_data":"a"}]]}')
+    bot.queue_response("editMessage", {"message_id": sent.message_id, "chat_id": 1, "edited_at": "now"})
+    bot.edit_message(1, sent.message_id, "y")
+    assert bot.last_message.reply_markup == {"inline_keyboard": [[{"text": "a", "callback_data": "a"}]]}
+    bot.edit_message(1, sent.message_id, "z", reply_markup={"remove_keyboard": True})
+    assert bot.last_call().inline_buttons() == []
+    bot.edit_message(1, sent.message_id, "w")
+    assert bot.last_message.reply_markup == {"remove_keyboard": True}
+    unknown = bot.edit_message(1, 999, "v")  # a message the mock never sent: no buttons known
+    assert unknown.message_id == 999 and bot.last_call().shown_markup is None

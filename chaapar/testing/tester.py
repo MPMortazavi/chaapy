@@ -268,8 +268,9 @@ class BotTester(_TesterBase):
     def press_button(self, text: str, **kwargs: Any) -> FeedResult:
         """Press the inline button with this visible text on the newest bot message showing it.
 
-        Only the newest state of each message counts: deleted messages are skipped, and
-        an ``editMessage`` without ``reply_markup`` is treated as removing the buttons.
+        Only the newest state of each message counts: deleted messages are skipped, an
+        ``editMessage`` with a new ``reply_markup`` replaces the buttons and, like the
+        real server, an ``editMessage`` without ``reply_markup`` keeps them.
         Raises ``LookupError`` when no such button is shown and ``ValueError`` for a
         url/copy button (pressing those sends no update).
         """
