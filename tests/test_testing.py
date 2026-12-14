@@ -77,7 +77,9 @@ async def test_get_me_configurable(any_bot):
     me = await _maybe(any_bot.get_me())
     assert isinstance(me, BotInfo) and me.id == 123456 and me.username == "test_bot" and me.name == "Test Bot"
     bot = MockBot(bot_id=9, username="shop_bot", name="فروشگاه")
-    assert bot.get_me().to_dict() == {"id": 9, "username": "shop_bot", "name": "فروشگاه"}
+    assert bot.get_me().to_dict() == {"id": 9, "username": "shop_bot", "name": "فروشگاه",
+                                      "supports_inline_queries": False}
+    assert MockBot(supports_inline_queries=True).get_me().supports_inline_queries is True
 
 
 async def test_send_message_records_and_increments(any_bot):

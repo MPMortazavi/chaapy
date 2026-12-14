@@ -66,6 +66,19 @@ class FeedResult:
         answers = self.calls_of("answerCallbackQuery")
         return answers[-1] if answers else None
 
+    @property
+    def inline_answer(self) -> Optional[CallRecord]:
+        """The last ``answerInlineQuery`` call (``.params["results"]``, ``["cache_time"]``...)."""
+        answers = self.calls_of("answerInlineQuery")
+        return answers[-1] if answers else None
+
+    @property
+    def inline_results(self) -> List[Dict[str, Any]]:
+        """``results`` of :attr:`inline_answer` as plain dicts (empty when not answered)."""
+        answer = self.inline_answer
+        results = answer.params.get("results") if answer is not None else None
+        return list(results) if isinstance(results, list) else []
+
 
 class _TesterBase:
     _bot_class: type = MockBot
@@ -131,7 +144,7 @@ class _TesterBase:
             update = Update.from_dict(dict(update), bot=self.bot)
         elif getattr(update, "_bot", None) is None:
             update.as_(self.bot)
-        message = update.message
+        message = update.message if update.message is not None else update.channel_post
         if message is not None:  # files in the update can be fetched with getFile / download
             for kind, item in (("photo", message.photo_file), ("document", message.document_file),
                                ("document", message.video), ("document", message.voice),
@@ -143,6 +156,8 @@ class _TesterBase:
         chat = update.chat
         if chat is not None and chat.type:
             self._chat_types[chat.id] = chat.type
+            if chat.type != "private" and chat.id not in self.bot.chats:  # getChat answers for it
+                self.bot.add_chat(chat.id, chat.type, title=chat.title or "")
         if self.bot.id not in self.dp._me:  # Command("x@bot") checks; no recorded getMe
             self.dp._me[self.bot.id] = BotInfo(id=self.bot.id, username=self.bot.bot_username,
                                                name=self.bot.bot_name).as_(self.bot)
@@ -156,6 +171,8 @@ class _TesterBase:
         return uid, self.updates.resolve_chat_id(chat_id, None, user_id)
 
     def _callback_update(self, data: str, message_id: Optional[int], kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        if kwargs.get("via_inline"):  # a message sent via inline mode: no chat of the bot's
+            return self.updates.callback(data, message_id=message_id, **kwargs)
         if message_id is None:
             last = self.bot.last_message
             if last is not None:
@@ -262,8 +279,21 @@ class BotTester(_TesterBase):
         """The user presses an inline button with this ``callback_data``.
 
         Without ``message_id`` the press is on the bot's last message (when there is one).
+        ``via_inline=True`` presses a button on a message sent via inline mode
+        (``message.chat.id`` is ``0``).
         """
         return self.feed(self._callback_update(data, message_id, kwargs))
+
+    def send_inline_query(self, query: str = "", **kwargs: Any) -> FeedResult:
+        """The user types ``@bot query`` (``offset=``, ``chat_type=``... override defaults).
+
+        The answer is in :attr:`FeedResult.inline_answer` / :attr:`FeedResult.inline_results`.
+        """
+        return self.feed(self.updates.inline_query(query, **kwargs))
+
+    def send_channel_post(self, text: Optional[str] = None, **kwargs: Any) -> FeedResult:
+        """A post in a channel the bot reads (``chat_id=`` picks the channel)."""
+        return self.feed(self.updates.channel_post(text, **kwargs))
 
     def press_button(self, text: str, **kwargs: Any) -> FeedResult:
         """Press the inline button with this visible text on the newest bot message showing it.
@@ -341,6 +371,12 @@ class AsyncBotTester(_TesterBase):
 
     async def send_callback(self, data: str, message_id: Optional[int] = None, **kwargs: Any) -> FeedResult:
         return await self.feed(self._callback_update(data, message_id, kwargs))
+
+    async def send_inline_query(self, query: str = "", **kwargs: Any) -> FeedResult:
+        return await self.feed(self.updates.inline_query(query, **kwargs))
+
+    async def send_channel_post(self, text: Optional[str] = None, **kwargs: Any) -> FeedResult:
+        return await self.feed(self.updates.channel_post(text, **kwargs))
 
     async def press_button(self, text: str, **kwargs: Any) -> FeedResult:
         return await self.feed(self._button_update(text, kwargs))

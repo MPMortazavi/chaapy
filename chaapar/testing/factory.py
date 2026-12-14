@@ -137,6 +137,7 @@ class UpdateFactory:
         edited_at: Optional[str] = None,
         reply_markup: Optional[Payload] = None,
         text_encrypted: bool = False,
+        e2ee: bool = False,
         caption: Optional[str] = None,
         media_type: Optional[str] = None,
         photo_file: Optional[Payload] = None,
@@ -166,6 +167,7 @@ class UpdateFactory:
             "date": _now() if date is None else date,
             "text": None if text_encrypted or text == "" else text,
             "text_encrypted": text_encrypted,
+            "e2ee": e2ee,
             "photo": photo,
             "document": document,
             "document_name": document_name,
@@ -189,6 +191,15 @@ class UpdateFactory:
     def text(self, text: str, **kwargs: Any) -> Payload:
         """A text message."""
         return self.message(text, **kwargs)
+
+    def channel_post(self, text: Optional[str] = None, **kwargs: Any) -> Payload:
+        """A ``channel_post`` update: a post in a channel (same shape as ``message``).
+
+        Accepts every :meth:`message` argument; ``chat_type`` is ``"channel"``. The bot
+        only gets channel posts with the ``can_read_all_messages`` right.
+        """
+        kwargs.setdefault("chat_type", ChatType.CHANNEL)
+        return as_channel_post(self.message(text, **kwargs))
 
     def command(self, command: str, args: Optional[str] = None, *, bot_username: Optional[str] = None,
                 **kwargs: Any) -> Payload:
@@ -263,22 +274,73 @@ class UpdateFactory:
         username: Optional[str] = ...,  # type: ignore[assignment]
         name: Optional[str] = ...,  # type: ignore[assignment]
         update_id: Optional[int] = None,
+        via_inline: bool = False,
     ) -> Payload:
         """A ``callback_query`` update (a press on an inline button with ``callback_data``).
 
         Like the server, ``message`` only has ``message_id`` and ``chat``; ``id`` is the
-        ``update_id`` as a string unless ``query_id`` is given.
+        ``update_id`` as a string unless ``query_id`` is given. ``via_inline=True`` is a
+        press on a message sent via inline mode: ``message.chat`` is ``{"id": 0}``.
         """
         uid = self.next_update_id() if update_id is None else update_id
+        if via_inline:  # the chat of a message sent via inline mode is never revealed
+            chat: Payload = {"id": 0}
+        else:
+            chat = self.chat(chat_id, chat_type, user_id, username, name)
         return {"update_id": uid, "callback_query": {
             "id": str(uid) if query_id is None else str(query_id),
             "from": self.user(user_id, username, name),
             "message": {
                 "message_id": self.next_message_id() if message_id is None else message_id,
-                "chat": self.chat(chat_id, chat_type, user_id, username, name),
+                "chat": chat,
             },
+            "via_inline": bool(via_inline),
             "data": data,
         }}
 
+    # ---- inline mode ------------------------------------------------------------
+    def inline_query(
+        self,
+        query: str = "",
+        *,
+        offset: str = "",
+        chat_type: str = "private",
+        query_id: Optional[str] = None,
+        user_id: Optional[int] = None,
+        username: Optional[str] = ...,  # type: ignore[assignment]
+        name: Optional[str] = ...,  # type: ignore[assignment]
+        update_id: Optional[int] = None,
+    ) -> Payload:
+        """An ``inline_query`` update: the user typed ``@your_bot query`` somewhere.
 
-__all__ = ["UpdateFactory"]
+        ``chat_type`` is where they type: ``"sender"`` (their private chat with the bot),
+        ``"private"``, ``"group"`` or ``"channel"``; the chat itself is never given.
+        ``id`` is the ``update_id`` as a string unless ``query_id`` is given.
+        """
+        uid = self.next_update_id() if update_id is None else update_id
+        return {"update_id": uid, "inline_query": {
+            "id": str(uid) if query_id is None else str(query_id),
+            "from": self.user(user_id, username, name),
+            "query": query,
+            "offset": offset,
+            "chat_type": chat_type,
+        }}
+
+
+def as_channel_post(payload: Payload) -> Payload:
+    """Turn a ``message`` update from :class:`UpdateFactory` into a ``channel_post``.
+
+    >>> as_channel_post(factory.photo("caption", chat_type="channel"))
+    """
+    payload = dict(payload)
+    if "message" not in payload:
+        raise ValueError("as_channel_post() needs a message update")
+    message = dict(payload.pop("message"))
+    chat = dict(message.get("chat") or {})
+    chat["type"] = ChatType.CHANNEL
+    message["chat"] = chat
+    payload["channel_post"] = message
+    return payload
+
+
+__all__ = ["UpdateFactory", "as_channel_post"]

@@ -33,6 +33,11 @@ MESSAGE_METHODS = ("sendMessage", "sendPhoto", "sendDocument", "forwardMessage",
 _UNSET: Any = object()
 
 _COMMAND_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+MAX_INLINE_RESULTS = 50
+#: keys of ``getChat`` ``bot_rights``
+BOT_RIGHTS = ("can_read_all_messages", "can_post_messages", "can_edit_messages", "can_delete_messages",
+              "can_pin_messages", "can_restrict_members", "can_invite_users", "can_change_info",
+              "can_promote_members")
 _RIGHTS = ("can_change_info", "can_delete_messages", "can_pin_messages", "can_invite_users",
            "can_restrict_members", "can_promote_members")
 
@@ -88,7 +93,6 @@ class CallRecord:
         if self._shown_markup is not _UNSET:
             return self._shown_markup if isinstance(self._shown_markup, dict) else None
         return self.reply_markup
-
 
     @property
     def message(self) -> Optional[Message]:
@@ -188,7 +192,8 @@ class MockBotMixin:
     :param name: ``getMe`` name.
     :param validate: answer like the server with ``BadRequest`` for documented limits
         (empty/too long text, caption > 4000, callback answer > 200, unknown chat
-        action, ttl out of range, invalid command list).
+        action, ttl out of range, invalid command list, inline answers out of limits).
+    :param supports_inline_queries: ``getMe`` ``supports_inline_queries`` (inline mode on).
     :param minimal_results: return exactly the fields the real server returns
         (default; e.g. ``sendMessage`` -> only ``message_id`` and ``chat_id``), so code
         that reads ``sent.text`` or ``sent.date`` fails in tests like it would in
@@ -200,9 +205,11 @@ class MockBotMixin:
     calls: List[CallRecord]
 
     def _setup_mock(self, bot_id: int, username: Optional[str], name: Optional[str],
-                    validate: bool, minimal_results: bool) -> None:
+                    validate: bool, minimal_results: bool, supports_inline_queries: bool = False) -> None:
         self.bot_username = username
         self.bot_name = name
+        self.supports_inline_queries = supports_inline_queries
+        self.chats: Dict[int, Dict[str, Any]] = {}
         self._markups: Dict[Tuple[Any, Any], Optional[Dict[str, Any]]] = {}
         self.validate = validate
         self.minimal_results = minimal_results
@@ -215,6 +222,40 @@ class MockBotMixin:
         self.commands: List[Dict[str, str]] = []
         self.files: Dict[str, Dict[str, Any]] = {}
         self._file_ids = itertools.count(1)
+
+    # ---- chats --------------------------------------------------------------
+    def add_chat(self, chat_id: int, chat_type: str = "group", *, title: Optional[str] = None,
+                 member_count: int = 2, bot_rights: Optional[Dict[str, bool]] = None,
+                 privacy_mode: Optional[bool] = None, e2ee: bool = False,
+                 is_public: bool = False, is_verified: bool = False, username: Optional[str] = None,
+                 first_name: Optional[str] = None) -> Dict[str, Any]:
+        """Make ``getChat`` answer for this chat with the documented shape; returns it.
+
+        For a group or channel the result has ``bot_rights`` (every right ``False``
+        unless given), ``privacy_mode`` (default: ``not can_read_all_messages``) and
+        ``e2ee`` (always ``False`` for a channel). Unknown chats get a private chat.
+        A bot tester adds the groups and channels of the updates it feeds.
+        """
+        if chat_type == "private":
+            info: Dict[str, Any] = {"id": chat_id, "type": "private", "title": title or "",
+                                    "member_count": member_count, "profile": "",
+                                    "username": username, "first_name": first_name}
+            info = {k: v for k, v in info.items() if v is not None}
+        else:
+            rights = {r: False for r in BOT_RIGHTS}
+            unknown = set(bot_rights or ()) - set(BOT_RIGHTS)
+            if unknown:
+                raise ValueError(f"Unknown bot rights: {', '.join(sorted(unknown))}")
+            rights.update({k: bool(v) for k, v in (bot_rights or {}).items()})
+            info = {"id": chat_id, "type": chat_type, "title": title or "", "member_count": member_count,
+                    "profile": "groups/default.png", "is_channel": chat_type == "channel",
+                    "is_verified": is_verified, "is_public": is_public, "bot_rights": rights,
+                    "privacy_mode": (not rights["can_read_all_messages"]) if privacy_mode is None
+                    else bool(privacy_mode),
+                    "e2ee": False if chat_type == "channel" else bool(e2ee)}
+        with self._lock:
+            self.chats[int(chat_id)] = info
+        return dict(info)
 
     # ---- files ------------------------------------------------------------
     def add_file(self, content: bytes = b"", *, kind: str = "document", file_id: Optional[str] = None,
@@ -463,7 +504,8 @@ class MockBotMixin:
         key = _norm(method)
         target = p.get("chat_id", p.get("user_id"))
         if key == "getme":
-            return {"id": self.id, "username": self.bot_username, "name": self.bot_name}  # type: ignore[attr-defined]
+            return {"id": self.id, "username": self.bot_username, "name": self.bot_name,  # type: ignore[attr-defined]
+                    "supports_inline_queries": bool(self.supports_inline_queries)}
         if key in ("sendmessage", "sendphoto", "senddocument"):
             if key == "sendmessage":
                 self._check_text(method, p.get("text"))
@@ -544,7 +586,19 @@ class MockBotMixin:
                 raise _bad(method, 'Parameter "text" is too long (max 200 chars)')
             return {"answered": True}
         if key == "getchat":
+            if self.validate and p.get("chat_id") is None:
+                raise _bad(method, 'Parameter "chat_id" is required')
+            try:
+                known = self.chats.get(int(p.get("chat_id")))
+            except (TypeError, ValueError):
+                known = None
+            if known is not None:
+                return {**known, "bot_rights": dict(known["bot_rights"])} if "bot_rights" in known else dict(known)
             return {"id": p.get("chat_id"), "type": "private", "title": "", "member_count": 2, "profile": ""}
+        if key == "answerinlinequery":
+            if self.validate:
+                _validate_inline_answer(method, p)
+            return True
         if key in ("banchatmember", "unbanchatmember"):
             return {"chat_id": p.get("chat_id"), "user_id": p.get("user_id"), "banned": key == "banchatmember"}
         if key == "promotechatmember":
@@ -601,6 +655,53 @@ def _validate_commands(method: str, commands: List[Dict[str, Any]]) -> None:
         seen.add(command)
 
 
+def _validate_inline_answer(method: str, p: Dict[str, Any]) -> None:
+    """The documented limits of ``answerInlineQuery``."""
+    if not str(p.get("inline_query_id") or "").strip():
+        raise _bad(method, 'Parameter "inline_query_id" is required')
+    results = p.get("results")
+    if isinstance(results, str):
+        try:
+            results = json.loads(results)
+        except ValueError:
+            raise _bad(method, 'Parameter "results" must be a JSON array') from None
+    if not isinstance(results, list):
+        raise _bad(method, 'Parameter "results" is required (JSON array)')
+    if len(results) > MAX_INLINE_RESULTS:
+        raise _bad(method, f"Maximum {MAX_INLINE_RESULTS} results")
+    seen = set()
+    for i, r in enumerate(results):
+        if not isinstance(r, dict):
+            raise _bad(method, f"results[{i}] must be an object")
+        if r.get("type") != "article":
+            raise _bad(method, f'results[{i}].type: only "article" is supported')
+        rid = str(r.get("id") if r.get("id") is not None else "")
+        if not 1 <= len(rid.encode("utf-8")) <= 64:
+            raise _bad(method, f"results[{i}].id must be 1-64 bytes")
+        if rid in seen:
+            raise _bad(method, f"Duplicate result id: {rid}")
+        seen.add(rid)
+        title = str(r.get("title") or "")
+        if not title.strip() or len(title) > 128:
+            raise _bad(method, f"results[{i}].title is required (max 128 chars)")
+        description = r.get("description")
+        if description is not None and len(str(description)) > 256:
+            raise _bad(method, f"results[{i}].description is too long (max 256 chars)")
+        content = r.get("input_message_content")
+        text = str(content.get("message_text") or "") if isinstance(content, dict) else ""
+        if not text.strip() or len(text) > 4096:
+            raise _bad(method, f"results[{i}].input_message_content.message_text is required (max 4096 chars)")
+    if p.get("cache_time") is not None:
+        try:
+            cache_time = int(p["cache_time"])
+        except (TypeError, ValueError):
+            raise _bad(method, 'Parameter "cache_time" must be an integer') from None
+        if not 0 <= cache_time <= 3600:
+            raise _bad(method, 'Parameter "cache_time" must be between 0 and 3600')
+    if len(str(p.get("next_offset") or "").encode("utf-8")) > 64:
+        raise _bad(method, 'Parameter "next_offset" is too long (max 64 bytes)')
+
+
 def _message_key(chat_id: Any, message_id: Any) -> Tuple[Any, Any]:
     def norm(value: Any) -> Any:
         try:
@@ -638,9 +739,10 @@ class MockBot(MockBotMixin, Bot):
 
     def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
                  username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
-                 validate: bool = True, minimal_results: bool = True, **kwargs: Any) -> None:
+                 validate: bool = True, minimal_results: bool = True, supports_inline_queries: bool = False,
+                 **kwargs: Any) -> None:
         super().__init__(**_mock_init(token, bot_id, kwargs))
-        self._setup_mock(bot_id, username, name, validate, minimal_results)
+        self._setup_mock(bot_id, username, name, validate, minimal_results, supports_inline_queries)
 
     def _call(
         self,
@@ -670,9 +772,10 @@ class AsyncMockBot(MockBotMixin, AsyncBot):
 
     def __init__(self, token: Optional[str] = None, *, bot_id: int = DEFAULT_BOT_ID,
                  username: Optional[str] = "test_bot", name: Optional[str] = "Test Bot",
-                 validate: bool = True, minimal_results: bool = True, **kwargs: Any) -> None:
+                 validate: bool = True, minimal_results: bool = True, supports_inline_queries: bool = False,
+                 **kwargs: Any) -> None:
         super().__init__(**_mock_init(token, bot_id, kwargs))
-        self._setup_mock(bot_id, username, name, validate, minimal_results)
+        self._setup_mock(bot_id, username, name, validate, minimal_results, supports_inline_queries)
 
     async def _call(  # type: ignore[override]
         self,
