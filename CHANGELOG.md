@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — 2026-12-14
+
+### Added
+
+- Inline mode (Chaapar Bot API v4.45.0): `bot.answer_inline_query(inline_query_id, results, cache_time=None, is_personal=None, next_offset=None)` (`answerInlineQuery`, returns `True`) and the `InlineQuery.answer(...)` shortcut; types `InlineQuery` (`id`, `from_user`, `query`, `offset`, `chat_type`), `InlineQueryResultArticle` (`id`, `title`, `input_message_content`, `description`, `reply_markup`; a plain string is accepted as the message text) and `InputTextMessageContent`; `ChatType.SENDER`; `BotInfo.supports_inline_queries` from `getMe`
+- `Update.inline_query` and `Update.channel_post` (a channel post has the shape of a message, `chat.type == "channel"`); `router.inline_query` and `router.channel_post` observers for polling and webhooks; `Update.EVENT_TYPES`
+- `CallbackQuery.via_inline`: a press on a button of a message sent via inline mode (`message.chat.id == 0`). `Message.is_inline`; the chat shortcuts of such a message (`edit_text`, `delete`, `answer`, `reply`, `forward`, ...) raise the new `InlineMessageError` locally instead of calling the server; `Update.chat` / `event_chat` is `None` for it, so FSM state and per-chat ordering use the user
+- Groups and channels (v4.44.0): `Message.e2ee`; `getChat` `bot_rights` (`BotRights`, nine `can_*` flags), `privacy_mode` and `e2ee`
+- Filters: `Text` and `Regexp` match an inline query's text; `ChatTypeFilter` (and `IsPrivate` / `IsGroup` / `IsChannel`) checks an inline query's `chat_type` and never matches a `via_inline` press
+- Testing: `MockBot` records `answerInlineQuery` and checks its documented limits (50 results, unique 1-64 byte ids, title 128, description 256, message text 4096, `cache_time` up to 3600, `next_offset` up to 64 bytes); `MockBot(supports_inline_queries=True)`; `MockBot.add_chat()` answers `getChat` with `bot_rights`, `privacy_mode` and `e2ee` (bot testers add the groups and channels of the updates they feed); `UpdateFactory.inline_query()`, `channel_post()`, `callback(via_inline=True)`, `as_channel_post()` and the `e2ee` message field; `BotTester.send_inline_query()` / `send_channel_post()`; `FeedResult.inline_answer` / `inline_results`; `CallRecord.shown_markup`
+- Documentation: inline mode and bots in groups and channels guides
+
+### Fixed
+
+- Testing: an `editMessage` without `reply_markup` no longer removes the buttons in `MockBot` (`last_message`, `CallRecord.message`, `press_button`); like the real server, the message keeps its keyboard, and a new `reply_markup` replaces it
+
+### Changed
+
+- `EncryptedChatError` (409) and `EncryptedMessageError` (422) descriptions follow the current API reference; E2EE group messages now arrive decrypted with `e2ee: true` (`text_encrypted` is always `false`)
+- `MockBot` `getMe` results include `supports_inline_queries`, and callback updates from `UpdateFactory` include `via_inline`, like the server
+
 ## 0.3.2 — 2026-12-13
 
 ### Added

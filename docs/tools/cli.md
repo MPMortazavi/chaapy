@@ -67,7 +67,7 @@ if __name__ == "__main__":
 
 ```bash
 $ chaapy version
-0.3.2
+0.4.0
 ```
 
 ## از داخل پایتون
