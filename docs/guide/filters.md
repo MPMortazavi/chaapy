@@ -122,7 +122,7 @@ Text(startswith="buy_")               # یا contains= / endswith=؛ هر کدا
 Regexp(r"(\d{4})-(\d{2})")            # تزریق match
 ```
 
-`Text` و `Regexp` روی callback هم کار می‌کنند و آنجا `data` را بررسی می‌کنند.
+`Text` و `Regexp` روی callback هم کار می‌کنند و آنجا `data` را بررسی می‌کنند؛ روی پرس‌وجوی اینلاین هم متن `query` را.
 
 ## نوع چت و نوع محتوا
 
@@ -131,6 +131,8 @@ ChatTypeFilter("private")
 ChatTypeFilter("group", "channel")
 ContentTypeFilter("photo", "document")    # بر اساس message.content_type
 ```
+
+روی پرس‌وجوی اینلاین، `ChatTypeFilter` (و `IsPrivate`، `IsGroup`، `IsChannel`) مقدار `query.chat_type` را بررسی می‌کند (`"sender"` هم ممکن است). کلیکی که `via_inline=True` دارد گفتگوی معلومی ندارد و با هیچ فیلتر نوع چتی منطبق نمی‌شود.
 
 ## فیلترهای آماده
 

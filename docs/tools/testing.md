@@ -5,7 +5,7 @@
 | ابزار | کار |
 |---|---|
 | `MockBot` / `AsyncMockBot` | رباتی که هر فراخوانی API را ثبت می‌کند و پاسخی به همان شکل مستندات چاپار برمی‌گرداند |
-| `UpdateFactory` | ساختن آپدیت‌های خام: متن، دستور، عکس، فایل، آلبوم، موقعیت، ویرایش، کلیک |
+| `UpdateFactory` | ساختن آپدیت‌های خام: متن، دستور، عکس، فایل، آلبوم، موقعیت، ویرایش، کلیک، پست کانال، پرس‌وجوی اینلاین |
 | `BotTester` / `AsyncBotTester` | رد کردن آپدیت از Dispatcher (با میدل‌ویر، فیلتر، FSM و هندلر خطا) و نشان دادن اینکه ربات چه کرد |
 | `chaapar.testing.pytest_plugin` | فیکسچرهای آمادهٔ pytest |
 
@@ -83,8 +83,10 @@ tester = BotTester(dp, user_id=5, chat_id=None, chat_type="private", username="u
 | `send_document(document_name="file.pdf", caption=None, content=None, media_type="document")` | فایل؛ `media_type="video"`/`"voice"`/`"audio"` |
 | `send_location(lat, lng)` | موقعیت |
 | `send_edited(text, message_id)` | پیام ویرایش‌شده |
-| `send_callback(data, message_id=None)` | کلیک با `callback_data` دلخواه (پیش‌فرض روی آخرین پیام ربات) |
+| `send_callback(data, message_id=None, via_inline=False)` | کلیک با `callback_data` دلخواه (پیش‌فرض روی آخرین پیام ربات)؛ `via_inline=True` یعنی کلیک روی پیام اینلاین |
 | `press_button(text)` | کلیک روی دکمهٔ شیشه‌ای با این متن در جدیدترین پیام ربات که آن را نشان می‌دهد |
+| `send_inline_query(query="", offset="", chat_type="private")` | پرس‌وجوی اینلاین (`@bot عبارت`) |
+| `send_channel_post(text=None, chat_id=...)` | پست کانال (`channel_post`) |
 | `feed(update)` | هر آپدیت (`Update` یا dict خام) |
 | `startup()` / `shutdown()` | اجرای هوک‌ها مثل polling |
 
@@ -103,6 +105,7 @@ FSM کاربر: `get_state()`، `get_data()`، `set_state(state, data=None)` و 
 | `text` / `texts` | متن آخرین پیام / همهٔ پیام‌های فرستاده‌شده |
 | `message` / `messages` | پیام‌های فرستاده، فوروارد یا ویرایش‌شده |
 | `callback_answer` | فراخوانی `answerCallbackQuery` (با `params["text"]`) |
+| `inline_answer` / `inline_results` | فراخوانی `answerInlineQuery` / نتیجه‌های آن به‌صورت dict |
 
 ## MockBot
 
@@ -118,19 +121,21 @@ assert sent.message_id and sent.text is None       # مثل سرور واقعی
 
 | | توضیح |
 |---|---|
-| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=True)` | سازنده |
-| `bot.calls` / `calls_of(...)` / `last_call(method=None)` | فهرست `CallRecord`ها: `method`، `params` (کیبورد به‌صورت dict)، `files`، `result`، `error`، `text`، `chat_id`، `message`، `reply_markup`، `inline_buttons()` |
+| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=True, supports_inline_queries=False)` | سازنده |
+| `bot.calls` / `calls_of(...)` / `last_call(method=None)` | فهرست `CallRecord`ها: `method`، `params` (کیبورد به‌صورت dict)، `files`، `result`، `error`، `text`، `chat_id`، `message`، `reply_markup` (کیبورد فرستاده‌شده)، `shown_markup` (کیبوردی که پیام بعد از این تماس نشان می‌دهد)، `inline_buttons()` |
 | `bot.sent_messages` / `bot.last_message` | پیام‌هایی که ربات فرستاد، فوروارد یا ویرایش کرد |
 | `bot.queue_response(method, *items)` | پاسخ تماس‌های بعدی به ترتیب: نتیجهٔ خام، نمونهٔ خطا یا تابع `(params) -> result` |
 | `bot.queue_error(method, 429, "…", {"retry_after": 14})` | تماس بعدی مثل سرور خطا می‌دهد (`TooManyRequests`، `Forbidden`، …) |
 | `bot.set_response(method, item)` | پاسخ ثابت برای همهٔ تماس‌ها (`None` حذفش می‌کند) |
 | `bot.add_file(content, kind="photo")` | فایلی که `getFile` و `download` می‌شناسند |
+| `bot.add_chat(chat_id, "group", bot_rights={...}, e2ee=False)` | گفتگویی که `getChat` با `bot_rights`، `privacy_mode` و `e2ee` جوابش را می‌دهد |
 | `bot.commands` | فهرست دستورهایی که با `setMyCommands` ثبت شد |
 | `bot.reset_calls()` | پاک کردن فهرست تماس‌ها |
 
 ### مثل سرور واقعی
 
-- **اعتبارسنجی:** محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) مثل سرور با `BadRequest` رد می‌شوند. `validate=False` خاموشش می‌کند.
+- **اعتبارسنجی:** محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر، پاسخ اینلاین خارج از سقف‌ها) مثل سرور با `BadRequest` رد می‌شوند. `validate=False` خاموشش می‌کند.
+- **دکمه‌ها بعد از ویرایش:** مثل سرور، `editMessage` بدون `reply_markup` دکمه‌های پیام را نگه می‌دارد و `reply_markup` تازه جایشان را می‌گیرد؛ `last_message.reply_markup` و `press_button` همین را می‌بینند.
 - **پاسخ حداقلی:** سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض همین را برمی‌گرداند؛ پس `sent.text` در تست هم `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم اضافه می‌شوند. برای عکس و فایل، مثل سرور، `photo_file` / `document_file` و `caption` هم برمی‌گردد.
 - **429:** خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `MockBot(retry_on_rate_limit=True)` تلاش دوباره **بدون صبر واقعی** شبیه‌سازی می‌شود.
 
@@ -159,6 +164,35 @@ tester.bot.queue_error("downloadFile", 403, "Bot has no access to this file")   
 
 یک فایل که دوباره با `file_id` فرستاده شود، مثل سرور، `file_id` تازه با همان `file_unique_id` می‌گیرد.
 
+## حالت اینلاین در تست {#inline}
+
+```python
+from chaapar.testing import BotTester
+
+tester = BotTester(dp)
+result = tester.send_inline_query("کتاب", chat_type="group", offset="")
+assert result.inline_answer.params["cache_time"] == 60
+assert result.inline_results[0]["title"] == "«کتاب» با سلام"
+
+# کلیک روی دکمهٔ پیامی که کاربر «از طریق» ربات فرستاده: chat.id برابر 0
+tester.send_callback("like", via_inline=True)
+```
+
+`MockBot` سقف‌های `answerInlineQuery` را هم بررسی می‌کند: حداکثر ۵۰ نتیجه، `id` یکتا و ۱ تا ۶۴ بایت، عنوان ۱۲۸، توضیح ۲۵۶، متن ۴۰۹۶ نویسه، `cache_time` تا ۳۶۰۰ و `next_offset` تا ۶۴ بایت. `MockBot(supports_inline_queries=True)` فیلد `supports_inline_queries` را در `get_me()` روشن می‌کند.
+
+## گروه و کانال در تست {#groups-channels}
+
+```python
+tester = BotTester(dp)
+tester.send_channel_post("/sale امروز", chat_id=-100)           # آپدیت channel_post
+tester.send_text("/help@test_bot", chat_type="group")             # پیام گروه
+
+tester.bot.add_chat(-200, "group", bot_rights={"can_read_all_messages": True}, e2ee=True)
+chat = tester.bot.get_chat(-200)        # bot_rights، privacy_mode=False، e2ee=True
+```
+
+تستر هر گروه و کانالی را که در آپدیت‌ها ببیند به `MockBot` معرفی می‌کند، پس `get_chat` برایش نوع درست و `bot_rights` (همه `False`، مگر با `add_chat` تعیین کنید) برمی‌گرداند.
+
 ## UpdateFactory
 
 برای ساختن آپدیت خام (مثلاً برای `dp.feed_update` یا `tester.feed`):
@@ -178,7 +212,14 @@ f.album()                                  # دو عکس پیش‌فرض
 f.location(35.6892, 51.389)
 f.edited("متن تازه", message_id=10)
 f.callback("prod:1:buy", message_id=10)
+f.callback("like", via_inline=True)        # کلیک روی پیام اینلاین (chat.id = 0)
 f.text("سلام گروه", chat_type="group")     # چت گروه (شناسهٔ پیش‌فرض 1000)
+f.channel_post("پست تازه", chat_id=-100)   # پست کانال
+f.inline_query("کتاب", chat_type="group")  # پرس‌وجوی اینلاین
+f.text("سلام", e2ee=True)                  # پیام رمزگشایی‌شدهٔ گفتگوی E2EE
+
+from chaapar.testing import as_channel_post
+as_channel_post(f.photo("کپشن", chat_type="channel"))   # هر پیامی را پست کانال کن
 ```
 
 ## نمونه: تست با pytest

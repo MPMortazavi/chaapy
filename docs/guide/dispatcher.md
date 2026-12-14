@@ -4,7 +4,7 @@
 
 ## ثبت هندلر
 
-هر روتر سه «observer» دارد: `message`، `callback_query` و `errors`. هر کدام هم دکوراتور است و هم متد `register`:
+هر روتر این «observer»ها را دارد: `message`، `channel_post` ([پست کانال](groups-channels.md#channel-post))، `callback_query`، `inline_query` ([حالت اینلاین](inline-mode.md)) و `errors`. هر کدام هم دکوراتور است و هم متد `register`:
 
 === "async"
 

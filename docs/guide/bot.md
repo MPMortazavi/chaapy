@@ -91,7 +91,8 @@
 | deleteWebhook | `delete_webhook()` | `bool` |
 | getWebhookInfo | `get_webhook_info()` | `WebhookInfo` |
 | answerCallbackQuery | `answer_callback_query(callback_query_id, text, show_alert)` | `bool` |
-| getChat | `get_chat(chat_id)` | `Chat` |
+| answerInlineQuery | `answer_inline_query(inline_query_id, results, cache_time, is_personal, next_offset)` | `bool` |
+| getChat | `get_chat(chat_id)` | `Chat` (برای گروه و کانال با `bot_rights`، `privacy_mode`، `e2ee`) |
 | banChatMember | `ban_chat_member(chat_id, user_id)` | `BanResult` |
 | unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` |
 | promoteChatMember | `promote_chat_member(chat_id, user_id, can_*=...)` / `demote_chat_member(...)` | `PromoteResult` |
@@ -198,6 +199,26 @@ await bot.answer_callback_query(query.id, text="ثبت شد ✅", show_alert=Fal
 
 متن حداکثر ۲۰۰ نویسه است. در هندلر معمولاً `await query.answer("...")` می‌نویسید.
 
+## پاسخ به پرس‌وجوی اینلاین
+
+```python
+from chaapar.types import InlineQueryResultArticle
+
+await bot.answer_inline_query(
+    query.id,
+    [InlineQueryResultArticle(id="1", title="سلام!", input_message_content="سلام 👋")],
+    cache_time=60,          # پیش‌فرض سرور ۳۰۰، حداکثر ۳۶۰۰
+    is_personal=False,
+    next_offset="20",       # برای «نتایج بیشتر»؛ حداکثر ۶۴ بایت
+)
+```
+
+حداکثر ۵۰ نتیجه و فعلاً فقط نوع `article`. در هندلر معمولاً `await query.answer([...])` می‌نویسید؛ همه‌چیز در [حالت اینلاین](inline-mode.md).
+
+## ویرایش و دکمه‌ها
+
+`edit_message` بدون `reply_markup` دکمه‌های قبلی پیام را **دست‌نخورده** نگه می‌دارد؛ اگر `reply_markup` بفرستید، جای دکمه‌های قبلی را می‌گیرد.
+
 ## گفتگو و اعضا
 
 === "async"
@@ -232,6 +253,7 @@ await bot.answer_callback_query(query.id, text="ثبت شد ✅", show_alert=Fal
 - ban و restrict به دسترسی `can_restrict_members` نیاز دارند؛ وگرنه `Forbidden`.
 - `demote_chat_member` میانبر `promote_chat_member(..., moderator=False)` است.
 - میانبرهای `chat.ban(user_id)`، `chat.mute(user_id, until=...)` و `chat.unmute(user_id)` هم هستند.
+- ربات‌ها مدیر نمی‌شوند: `promote_chat_member` روی یک ربات خطای API می‌دهد. دسترسی‌های ربات را مدیران در برنامه تعیین می‌کنند و ربات با `get_chat(...).bot_rights` می‌خواندشان ([ربات در گروه و کانال](groups-channels.md)).
 
 ## دستورهای ربات
 

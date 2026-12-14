@@ -47,7 +47,7 @@ flowchart LR
 
 ## مسیر یک آپدیت
 
-هر آپدیت چاپار دقیقاً یکی از `message` یا `callback_query` را دارد. Dispatcher آن را این‌طور جلو می‌برد:
+هر آپدیت چاپار دقیقاً یکی از `message`، `channel_post` (پست کانال)، `callback_query` یا `inline_query` (حالت اینلاین) را دارد و هر کدام observer هم‌نام خودش را در روتر دارد. Dispatcher آن را این‌طور جلو می‌برد:
 
 ```mermaid
 flowchart TD

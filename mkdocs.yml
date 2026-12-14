@@ -122,6 +122,8 @@ nav:
       - Dispatcher و Router: guide/dispatcher.md
       - فیلترها: guide/filters.md
       - کیبوردها و CallbackData: guide/keyboards.md
+      - حالت اینلاین: guide/inline-mode.md
+      - ربات در گروه و کانال: guide/groups-channels.md
       - FSM و ذخیره‌سازی: guide/fsm.md
       - میدل‌ویرها و ضداسپم: guide/middlewares.md
       - خطاها و گزارش خطا: guide/errors.md

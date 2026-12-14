@@ -5,7 +5,7 @@
 همه از `chaapar.types` در دسترس‌اند:
 
 ```python
-from chaapar.types import Message, CallbackQuery, Chat, User, Update, ChatType, ContentType, ChatAction
+from chaapar.types import Message, CallbackQuery, InlineQuery, Chat, User, Update, ChatType, ContentType, ChatAction
 ```
 
 ## `Update`
@@ -14,10 +14,12 @@ from chaapar.types import Message, CallbackQuery, Chat, User, Update, ChatType, 
 |---|---|
 | `update_id` | شناسهٔ صعودی آپدیت |
 | `message` | `Message` یا `None` |
+| `channel_post` | پست کانال: `Message` با `chat.type == "channel"`، یا `None` |
 | `callback_query` | `CallbackQuery` یا `None` |
-| `event_type` | `"message"`، `"callback_query"` یا `"unknown"` |
-| `event` | خود پیام یا کلیک |
-| `from_user` / `chat` | فرستنده و گفتگوی رویداد (برای کلیک، گفتگوی پیامِ دکمه) |
+| `inline_query` | `InlineQuery` ([حالت اینلاین](inline-mode.md)) یا `None` |
+| `event_type` | `"message"`، `"channel_post"`، `"callback_query"`، `"inline_query"` یا `"unknown"` |
+| `event` | خود پیام، پست، کلیک یا پرس‌وجو |
+| `from_user` / `chat` | فرستنده و گفتگوی رویداد (برای کلیک، گفتگوی پیامِ دکمه)؛ برای پرس‌وجوی اینلاین و کلیک `via_inline`، `chat` برابر `None` است |
 
 ## `Message`
 
@@ -31,7 +33,8 @@ from chaapar.types import Message, CallbackQuery, Chat, User, Update, ChatType, 
 | `reply_to` | شناسهٔ پیامی که به آن پاسخ داده شده؛ اگر پاسخ نباشد `None` |
 | `forward_from` | `ForwardFrom(id, chat_id, message_id)` برای پیام فورواردی |
 | `edited_at` | زمان ویرایش، برای پیام ویرایش‌شده |
-| `text_encrypted` | `True` یعنی پیام رمزنگاری سرتاسری است و متن ندارد |
+| `e2ee` | `True` یعنی پیام در گفتگوی رمزنگاری‌شدهٔ سرتاسری بوده و سرور آن را برای ربات رمزگشایی کرده؛ بقیهٔ فیلدها عادی‌اند |
+| `text_encrypted` | فقط برای سازگاری؛ سرور از v4.44.0 همیشه `False` می‌فرستد |
 | `media_type` | `photo` / `document` / `video` / `voice` / `audio` / `album` |
 | `reply_markup` | دکمه‌های پیام به‌صورت dict خام |
 
@@ -58,7 +61,7 @@ message.file             # فایل اصلی پیام (عکس، فایل، او�
 | `answer_photo(photo, caption=None)` / `reply_photo(...)` | `send_photo` |
 | `answer_document(document, caption=None, document_name=...)` / `reply_document(...)` | `send_document` |
 | `answer_chat_action(action="typing", ttl=None)` | `send_chat_action` |
-| `edit_text(text, reply_markup=None)` | `edit_message` (فقط پیام خود ربات) |
+| `edit_text(text, reply_markup=None)` | `edit_message` (فقط پیام خود ربات؛ بدون `reply_markup` دکمه‌ها می‌مانند) |
 | `delete()` | `delete_message` |
 | `forward(chat_id)` | `forward_message` به گفتگوی دیگر |
 | `download(destination=None)` | `bot.download(message.file, ...)` |
@@ -98,6 +101,7 @@ message.file             # فایل اصلی پیام (عکس، فایل، او�
 | `from_user` | کسی که کلیک کرد |
 | `message` | پیامِ دکمه؛ **فقط `message_id` و `chat` دارد** |
 | `data` | همان `callback_data` دکمه |
+| `via_inline` | `True` اگر دکمه روی پیامی باشد که کاربر «از طریق» ربات فرستاده ([حالت اینلاین](inline-mode.md#via-inline))؛ آن‌وقت `message.chat.id` برابر `0` است و میانبرهای پیام `InlineMessageError` می‌دهند |
 
 ```python
 await query.answer()                               # بدون متن
@@ -108,6 +112,10 @@ await query.message.edit_text("انتخاب شد ✅")      # ویرایش پی�
 !!! warning "متن پیامِ دکمه در کلیک نیست"
     `query.message.text` همیشه `None` است چون سرور فقط شناسه‌ها را می‌فرستد. اگر لازمش دارید، اطلاعات را در `callback_data` یا FSM نگه دارید.
 
+## `InlineQuery`
+
+پرس‌وجوی `@your_bot عبارت`: `id`، `from_user`، `query`، `offset` و `chat_type` (`"sender"`، `"private"`، `"group"` یا `"channel"`). میانبر `answer(results, cache_time=None, is_personal=None, next_offset=None)` همان `answer_inline_query` است. نتیجه‌ها `InlineQueryResultArticle` با `InputTextMessageContent` هستند؛ جزئیات در [حالت اینلاین](inline-mode.md).
+
 ## `Chat` و `User`
 
 ```python
@@ -116,6 +124,8 @@ chat.is_private
 user.id, user.username, user.name
 user.mention                          # "@username" یا نام یا شناسه
 ```
+
+خروجی `get_chat` برای گروه و کانال این‌ها را هم دارد: `is_channel`، `is_verified`، `is_public`، `bot_rights` (یک `BotRights` با ۹ کلید `can_*`)، `privacy_mode` و `e2ee` ([ربات در گروه و کانال](groups-channels.md)).
 
 میانبرهای `Chat`: `send_message(text)`، `send_action(action)`، `get_info()` (همان `getChat`)، `ban(user_id)`، `unban(user_id)`، `mute(user_id, until=None)` و `unmute(user_id)`.
 
@@ -126,7 +136,7 @@ user.mention                          # "@username" یا نام یا شناسه
 
 | کلاس | از کجا | فیلدها |
 |---|---|---|
-| `BotInfo` | `get_me()` | `id`، `username`، `name` |
+| `BotInfo` | `get_me()` | `id`، `username`، `name`، `supports_inline_queries` |
 | `ChatActionResult` | `send_chat_action()` | `chat_id`، `action`، `expires_at`، `ok` |
 | `WebhookInfo` | `set_webhook()` / `get_webhook_info()` | `url`، `has_custom_certificate`، `pending_update_count` |
 | `BanResult` | ban / unban | `chat_id`، `user_id`، `banned` |
@@ -141,6 +151,7 @@ user.mention                          # "@username" یا نام یا شناسه
 from chaapar.types import ChatType, ContentType, ChatAction
 
 ChatType.PRIVATE, ChatType.GROUP, ChatType.CHANNEL
+ChatType.SENDER                                  # فقط در inline_query.chat_type
 ContentType.TEXT, ContentType.PHOTO, ContentType.DOCUMENT, ContentType.LOCATION,
 ContentType.ALBUM, ContentType.ENCRYPTED, ContentType.UNKNOWN
 ChatAction.TYPING, ChatAction.UPLOAD_PHOTO, ...  # و ChatAction.ALL

@@ -7,6 +7,7 @@
 ```mermaid
 flowchart TD
     E["ChaaparError"] --> N["ChaaparNetworkError"]
+    E --> I["InlineMessageError (محلی)"]
     E --> A["ChaaparAPIError (method، error_code، description، parameters)"]
     A --> B400["BadRequest · 400"]
     A --> B401["Unauthorized · 401"]
@@ -25,12 +26,13 @@ flowchart TD
 | `Unauthorized` | 401 | توکن نامعتبر یا باطل‌شده |
 | `Forbidden` | 403 | ربات عضو گفتگو نیست، کاربر ربات را استارت نکرده، دسترسی مدیریتی ندارد، یا خود ربات مسدود/غیرفعال است (`e.bot_banned` / `e.bot_disabled`) |
 | `NotFound` | 404 | متد، کاربر، گفتگو یا پیام پیدا نشد |
-| `EncryptedChatError` | 409 | گفتگوی مقصد رمزنگاری سرتاسری دارد |
-| `EncryptedMessageError` | 422 | پیام رمزنگاری‌شده را نمی‌شود ویرایش یا فوروارد کرد |
+| `EncryptedChatError` | 409 | رمزنگاری سرتاسری گفتگو هنوز آماده نیست، یا پیام قدیمی‌تر از فعال شدن رمزنگاری است و ویرایش نمی‌شود |
+| `EncryptedMessageError` | 422 | این نوع پیام رمزنگاری‌شده ویرایش یا فوروارد نمی‌شود (آلبوم، چک‌لیست، یا پیام غیرمتنی برای ویرایش) |
 | `TooManyRequests` | 429 | محدودیت نرخ؛ `e.retry_after` (ثانیه) و `e.limit` (`"per_minute"` یا `"daily"`) |
 | `ServerError` | 500 | خطای داخلی سرور |
 | `ServiceUnavailable` | 503 | Bot API خاموش است |
 | `ChaaparNetworkError` | — | درخواست به سرور نرسید یا پاسخ نیامد (timeout، DNS، …) |
+| `InlineMessageError` | — | میانبری مثل `edit_text` یا `delete` روی پیامِ کلیکی با `via_inline=True` صدا زده شد؛ گفتگوی چنین پیامی معلوم نیست ([حالت اینلاین](inline-mode.md#via-inline)). بدون درخواست به سرور |
 
 همهٔ استثناهای API این‌ها را دارند: `e.method`، `e.error_code`، `e.description` و `e.parameters` (dict).
 

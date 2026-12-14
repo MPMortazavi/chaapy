@@ -6,7 +6,8 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 
 📖 **مستندات کامل (فارسی):** [mpmortazavi.github.io/chaapy](https://mpmortazavi.github.io/chaapy/) · Documentation
 
-- ✅ همهٔ متدهای Bot API چاپار با تایپ کامل، از جمله `getFile` و دانلود فایل
+- ✅ همهٔ متدهای Bot API چاپار با تایپ کامل، از جمله `getFile`، دانلود فایل و `answerInlineQuery`
+- 🔍 حالت اینلاین (`@dp.inline_query`)، پست‌های کانال (`@dp.channel_post`)، کلیک‌های `via_inline` و دسترسی‌های ربات در گروه و کانال (`bot_rights`، `privacy_mode`، `e2ee`)
 - 📎 فایل‌ها: آپلود، ارسال دوباره با `file_id`، ارسال با لینک، و دانلود با `bot.download(...)`
 - ⚡ دو کلاینت با API یکسان: `Bot` (همگام) و `AsyncBot` (ناهمگام)
 - 🧭 `Dispatcher` و `Router` تودرتو، دکوراتورهای هندلر، تزریق وابستگی بر اساس نام پارامتر
@@ -19,7 +20,7 @@ A modern Python framework for the [Chaapar Bot API](https://docs.chaapar.ir) —
 - 📣 ارسال همگانی با کنترل نرخ، گزارش خطا به ادمین، فهرست خودکار دستورها، صفحه‌بندی، منوی چندسطحی و چندزبانه (i18n)؛ همه بدون وابستگی اضافه
 - 🚦 آپدیت‌های یک گفتگو به ترتیب پردازش می‌شوند و گفتگوهای مختلف هم‌زمان
 - 🌐 Long polling (چند ربات هم‌زمان) و وب‌هوک (aiohttp برای async، WSGI بدون وابستگی برای sync) با بررسی `X-Chaapar-Secret`
-- 🧪 ۳۲۶ تست، پایتون ۳.۱۰ تا ۳.۱۴
+- 🧪 ۳۸۷ تست، پایتون ۳.۱۰ تا ۳.۱۴
 
 ## نصب
 
@@ -97,7 +98,8 @@ with Bot(TOKEN) as bot:
 | deleteWebhook | `delete_webhook()` | `bool` |
 | getWebhookInfo | `get_webhook_info()` | `WebhookInfo` |
 | answerCallbackQuery | `answer_callback_query(callback_query_id, text, show_alert)` | `bool` |
-| getChat | `get_chat(chat_id)` | `Chat` |
+| answerInlineQuery | `answer_inline_query(inline_query_id, results, cache_time, is_personal, next_offset)` | `bool` |
+| getChat | `get_chat(chat_id)` | `Chat` (گروه و کانال: `bot_rights`، `privacy_mode`، `e2ee`) |
 | banChatMember | `ban_chat_member(chat_id, user_id)` | `BanResult` |
 | unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` |
 | promoteChatMember | `promote_chat_member(chat_id, user_id, can_*=...)` / `demote_chat_member(...)` | `PromoteResult` |
@@ -118,12 +120,40 @@ await message.reply("...")           # پاسخ به همین پیام
 await message.answer_photo("a.jpg")
 await message.answer_document(b"...", document_name="report.pdf")
 await message.answer_chat_action("typing")
-await message.edit_text("...")       # فقط پیام‌های خود ربات
+await message.edit_text("...")       # فقط پیام‌های خود ربات؛ بدون reply_markup دکمه‌ها می‌مانند
 await message.delete()
 await message.forward(chat_id=456)
 await query.answer("ثبت شد", show_alert=True)
+await inline_query.answer([InlineQueryResultArticle(id="1", title="سلام", input_message_content="سلام 👋")])
 await chat.mute(user_id, until=timedelta(hours=1))
 ```
+
+## حالت اینلاین و پست‌های کانال
+
+حالت اینلاین را در بات‌فادر با `/setinline` روشن کنید؛ کاربر در هر گفتگو `@your_bot عبارت` می‌نویسد:
+
+```python
+from chaapar import F
+from chaapar.filters import Command
+from chaapar.types import InlineQueryResultArticle
+
+@dp.inline_query()
+async def search(query):                       # query.query، query.offset، query.chat_type
+    await query.answer(
+        [InlineQueryResultArticle(id="1", title=f"«{query.query}»", input_message_content=query.query or "سلام")],
+        cache_time=60,
+    )
+
+@dp.callback_query(F.via_inline)               # کلیک روی دکمهٔ پیامی که «از طریق» ربات فرستاده شده
+async def inline_press(query):
+    await query.answer("ثبت شد")               # chat.id برابر 0 است؛ edit/delete خطای InlineMessageError می‌دهند
+
+@dp.channel_post(Command("sale"))              # پست کانال (نیاز به «خواندن همه پیام‌ها»)
+async def sale(post, command):
+    await post.answer(f"حراج: {command.args}")
+```
+
+`(await bot.get_chat(chat_id)).bot_rights` دسترسی‌های ربات در گروه یا کانال را می‌دهد (`can_read_all_messages`، `can_post_messages`، …)؛ `privacy_mode` یعنی ربات فقط دستورها، منشن خودش و پاسخ به پیام‌هایش را می‌گیرد.
 
 ## فایل‌ها: دریافت، دانلود و ارسال دوباره
 
@@ -450,21 +480,23 @@ async def test_user_blocked_bot():
 
 | نام | کار |
 |---|---|
-| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=True)` / `AsyncMockBot(...)` | ربات بدون شبکه؛ همهٔ پارامترهای `Bot` را هم می‌پذیرد |
+| `MockBot(bot_id=..., username=..., name=..., validate=True, minimal_results=True, supports_inline_queries=False)` / `AsyncMockBot(...)` | ربات بدون شبکه؛ همهٔ پارامترهای `Bot` را هم می‌پذیرد |
 | `bot.calls` / `bot.calls_of("sendMessage")` / `bot.last_call()` | فهرست `CallRecord`ها: `method`، `params` (کیبورد به‌صورت dict)، `files`، `result`، `error`، `text`، `message` |
 | `bot.last_message` / `bot.sent_messages` | پیام‌هایی که ربات فرستاد، فوروارد یا ویرایش کرد |
 | `bot.queue_response(method, *items)` | پاسخ تماس‌های بعدی (به ترتیب): نتیجهٔ خام، نمونهٔ خطا یا تابع `(params) -> result` |
 | `bot.queue_error(method, 429, "…", {"retry_after": 14})` | تماس بعدی مثل سرور خطا می‌دهد (`TooManyRequests`، `Forbidden`، …) |
 | `bot.set_response(method, item)` | پاسخ ثابت برای همهٔ تماس‌ها (`None` حذفش می‌کند) |
-| `UpdateFactory(user_id=5, chat_type="private")` | ساخت آپدیت خام: `text`، `command`، `photo`، `document`، `video`، `voice`، `audio`، `album`، `location`، `edited`، `callback`، `message` (عکس و فایل با شیء فایل و `file_id`) |
-| `BotTester(dp)` / `AsyncBotTester(dp)` | `send_text`، `send_command`، `send_photo`، `send_document`، `send_location`، `send_edited`، `send_callback`، `press_button`، `feed`، `startup` |
+| `UpdateFactory(user_id=5, chat_type="private")` | ساخت آپدیت خام: `text`، `command`، `photo`، `document`، `video`، `voice`، `audio`، `album`، `location`، `edited`، `callback` (با `via_inline=True`)، `channel_post`، `inline_query`، `message` (عکس و فایل با شیء فایل و `file_id`) |
+| `BotTester(dp)` / `AsyncBotTester(dp)` | `send_text`، `send_command`، `send_photo`، `send_document`، `send_location`، `send_edited`، `send_callback`، `press_button`، `send_inline_query`، `send_channel_post`، `feed`، `startup` |
+| `bot.add_chat(chat_id, "group", bot_rights={...}, e2ee=False)` | `getChat` با `bot_rights`، `privacy_mode` و `e2ee` |
 | `bot.add_file(content, kind="photo")` / `tester.send_photo(content=b"...")` | محتوای فایلی که `bot.download(...)` در تست برمی‌گرداند |
-| `FeedResult` | خروجی هر `send_*`: `handled`، `result`، `calls`، `text`، `texts`، `message`، `messages`، `callback_answer` |
+| `FeedResult` | خروجی هر `send_*`: `handled`، `result`، `calls`، `text`، `texts`، `message`، `messages`، `callback_answer`، `inline_answer`، `inline_results` |
 | `tester.get_state()` / `get_data()` / `set_state(state, data)` / `fsm_context()` | خواندن و تنظیم FSM کاربر (`user_id=` و `chat_id=` اختیاری) |
 
 - `user_id`، `chat_id` و `chat_type="group"` را هم به سازندهٔ تستر و هم به هر `send_*` می‌شود داد؛ آرگومان‌های اضافهٔ سازنده مثل workflow data به هندلرها تزریق می‌شوند.
 - خطایی که هندلر خطا آن را نگیرد به خود تست می‌رسد. خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `retry_on_rate_limit=True` تلاش دوباره بدون صبر شبیه‌سازی می‌شود.
-- `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
+- `MockBot` محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر، پاسخ اینلاین خارج از سقف‌ها) را مثل سرور با `BadRequest` رد می‌کند؛ `validate=False` خاموشش می‌کند.
+- مثل سرور، `editMessage` بدون `reply_markup` دکمه‌های پیام را نگه می‌دارد؛ `last_message.reply_markup` و `press_button` همین را می‌بینند.
 - سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض دقیقاً همین را برمی‌گرداند؛ پس `sent.text` در تست هم مثل سرور واقعی `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم به نتیجه اضافه می‌شوند. برای عکس و فایل، مثل سرور، `photo_file` / `document_file` و `caption` هم برمی‌گردد.
 - فایل‌ها در تست: `getFile`، `bot.download(...)` و ارسال با `file_id` یا لینک بدون شبکه کار می‌کنند و در `calls` ثبت می‌شوند (`downloadFile` هم). فایلی که ربات فرستاده یا در آپدیت تستی آمده خودکار شناخته می‌شود؛ `file_id` ناشناخته هم پذیرفته می‌شود و دانلودش `b""` است. با `queue_error("downloadFile", 403, "…")` خطای دسترسی را شبیه‌سازی کنید.
 
@@ -736,14 +768,16 @@ assert tester.send_text("⚙️ تنظيمات").text == "3 files"   # دکمه�
 - وب‌هوک و getUpdates هم‌زمان فعال‌اند؛ فقط یکی را استفاده کنید تا آپدیت تکراری نگیرید.
 - بدنهٔ وب‌هوک سبک‌تر است (`chat` فقط `id` دارد)؛ برای جزئیات از `get_chat` استفاده کنید.
 - فایل را می‌شود آپلود کرد، با `file_id` دوباره فرستاد یا با لینک عمومی `http(s)://` فرستاد (سرور خودش دانلود می‌کند). فیلدهای رشته‌ای `photo` / `document` فقط مسیر روی سرورند و ارسال‌شدنی نیستند؛ از `photo_file` / `document_file` استفاده کنید.
-- پیام‌های رمزنگاری سرتاسری با `text=None` و `content_type == "encrypted"` می‌رسند.
+- ربات عضو گروه و کانال رمزنگاری‌شدهٔ سرتاسری هم می‌شود؛ سرور پیام‌ها را رمزگشایی‌شده با `message.e2ee == True` تحویل می‌دهد.
+- در گروه، ربات به‌طور پیش‌فرض (حالت حریم خصوصی) فقط دستورها، منشن خودش و پاسخ به پیام‌هایش را می‌گیرد؛ پست کانال فقط با دسترسی «خواندن همه پیام‌ها» می‌رسد. ربات‌ها مدیر نمی‌شوند.
+- `edit_message` بدون `reply_markup` دکمه‌های قبلی را نگه می‌دارد.
 - ربات فقط به کاربری که آن را استارت کرده پیام خصوصی می‌دهد (`Forbidden`).
 - توکن را در متغیر محیطی نگه دارید. `Bot(TOKEN, use_bearer=True)` توکن را در هدر می‌فرستد تا در لاگ‌های مسیر دیده نشود.
 
 ## خطاها
 
 همهٔ خطاها از `chaapar.exceptions.ChaaparError` ارث می‌برند:
-`BadRequest` (400)، `Unauthorized` (401)، `Forbidden` (403، با `bot_banned` / `bot_disabled`)، `NotFound` (404)، `EncryptedChatError` (409)، `EncryptedMessageError` (422)، `TooManyRequests` (429، با `retry_after` و `limit`)، `ServerError` (500)، `ServiceUnavailable` (503) و `ChaaparNetworkError`.
+`BadRequest` (400)، `Unauthorized` (401)، `Forbidden` (403، با `bot_banned` / `bot_disabled`)، `NotFound` (404)، `EncryptedChatError` (409)، `EncryptedMessageError` (422)، `TooManyRequests` (429، با `retry_after` و `limit`)، `ServerError` (500)، `ServiceUnavailable` (503) و `ChaaparNetworkError`. `InlineMessageError` محلی است: میانبرهای پیامِ یک کلیک `via_inline` (ویرایش، حذف، ارسال در آن گفتگو) پیش از هر درخواست آن را می‌دهند.
 
 429 به‌طور پیش‌فرض خودکار با صبر به اندازهٔ `retry_after` دوباره امتحان می‌شود (`retry_on_rate_limit`, `max_retries`, `max_retry_after`).
 
