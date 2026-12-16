@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Banned members (Chaapar Bot API v4.48.2): `bot.get_chat_banned_members(chat_id, offset=None, limit=None)` (`getChatBannedMembers`, newest ban first, `limit` 1-200) for `Bot` and `AsyncBot`, and the `Chat.get_banned(offset=None, limit=None)` shortcut; types `ChatBannedMembers` (`chat_id`, `total`, `offset`, `limit`, `has_more`, `members`, `next_offset`) and `BannedMember` (`user`, `banned_by` (`None` for old bans), `banned_at`, `banned_at_time`); `User.is_bot`
+- `BanResult.was_banned`: `unbanChatMember` tells whether the user was banned before the call (unbanning a user who is not banned also succeeds)
+- Testing: `MockBot` keeps ban state: `banChatMember` / `unbanChatMember` update it (`unbanChatMember` returns `was_banned`) and `getChatBannedMembers` pages it newest first with `total` / `has_more` and the documented `limit` check; `MockBot.add_user()`, `add_banned()` and `is_banned()`; bot testers remember the senders of the updates they feed
+
 ## 0.4.0 — 2026-12-14
 
 ### Added

@@ -129,12 +129,14 @@ assert sent.message_id and sent.text is None       # مثل سرور واقعی
 | `bot.set_response(method, item)` | پاسخ ثابت برای همهٔ تماس‌ها (`None` حذفش می‌کند) |
 | `bot.add_file(content, kind="photo")` | فایلی که `getFile` و `download` می‌شناسند |
 | `bot.add_chat(chat_id, "group", bot_rights={...}, e2ee=False)` | گفتگویی که `getChat` با `bot_rights`، `privacy_mode` و `e2ee` جوابش را می‌دهد |
+| `bot.add_user(user_id, username, name)` / `bot.add_banned(chat_id, user_id, banned_by=..., banned_at=...)` | کاربری که `getChatBannedMembers` نامش را نشان می‌دهد / مسدودی از پیش (`banned_by=None` مثل دادهٔ قدیمی) |
+| `bot.is_banned(chat_id, user_id)` | وضعیت مسدودی که `banChatMember` و `unbanChatMember` نگه می‌دارند |
 | `bot.commands` | فهرست دستورهایی که با `setMyCommands` ثبت شد |
 | `bot.reset_calls()` | پاک کردن فهرست تماس‌ها |
 
 ### مثل سرور واقعی
 
-- **اعتبارسنجی:** محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر، پاسخ اینلاین خارج از سقف‌ها) مثل سرور با `BadRequest` رد می‌شوند. `validate=False` خاموشش می‌کند.
+- **اعتبارسنجی:** محدودیت‌های مستند (متن خالی یا بیش از ۴۰۰۰ نویسه، متن answerCallbackQuery بیش از ۲۰۰، action و ttl نامعتبر، فهرست دستور نامعتبر، پاسخ اینلاین خارج از سقف‌ها، `limit` فهرست مسدودها بیرون از ۱ تا ۲۰۰) مثل سرور با `BadRequest` رد می‌شوند. `validate=False` خاموشش می‌کند.
 - **دکمه‌ها بعد از ویرایش:** مثل سرور، `editMessage` بدون `reply_markup` دکمه‌های پیام را نگه می‌دارد و `reply_markup` تازه جایشان را می‌گیرد؛ `last_message.reply_markup` و `press_button` همین را می‌بینند.
 - **پاسخ حداقلی:** سرور در پاسخ ارسال و ویرایش فقط `message_id` و `chat_id` (و برای ویرایش `edited_at`) را برمی‌گرداند و MockBot هم به‌طور پیش‌فرض همین را برمی‌گرداند؛ پس `sent.text` در تست هم `None` است. متن ارسال‌شده را از `tester.last_message.text` یا `result.text` بخوانید. با `minimal_results=False` فیلدهای `date` و `text` هم اضافه می‌شوند. برای عکس و فایل، مثل سرور، `photo_file` / `document_file` و `caption` هم برمی‌گردد.
 - **429:** خطای 429 صف‌شده به‌طور پیش‌فرض بالا می‌آید؛ با `MockBot(retry_on_rate_limit=True)` تلاش دوباره **بدون صبر واقعی** شبیه‌سازی می‌شود.

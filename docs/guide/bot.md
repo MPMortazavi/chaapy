@@ -94,7 +94,8 @@
 | answerInlineQuery | `answer_inline_query(inline_query_id, results, cache_time, is_personal, next_offset)` | `bool` |
 | getChat | `get_chat(chat_id)` | `Chat` (برای گروه و کانال با `bot_rights`، `privacy_mode`، `e2ee`) |
 | banChatMember | `ban_chat_member(chat_id, user_id)` | `BanResult` |
-| unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` |
+| unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` (با `was_banned`) |
+| getChatBannedMembers | `get_chat_banned_members(chat_id, offset, limit)` | `ChatBannedMembers` |
 | promoteChatMember | `promote_chat_member(chat_id, user_id, can_*=...)` / `demote_chat_member(...)` | `PromoteResult` |
 | restrictChatMember | `restrict_chat_member(chat_id, user_id, mute, until)` | `RestrictResult` |
 | setMyCommands | `set_my_commands([("start", "شروع"), ...])` | `bool` |
@@ -228,7 +229,8 @@ await bot.answer_inline_query(
 
     chat = await bot.get_chat(-100)                 # Chat با title، member_count، ...
     await bot.ban_chat_member(-100, user_id=42)
-    await bot.unban_chat_member(-100, user_id=42)
+    result = await bot.unban_chat_member(-100, user_id=42)
+    result.was_banned                               # پیش از این مسدود بود؟
     await bot.restrict_chat_member(-100, 42, mute=True, until=timedelta(hours=1))
     await bot.restrict_chat_member(-100, 42, mute=False)          # رفع سکوت
     await bot.promote_chat_member(-100, 42, can_delete_messages=True, can_pin_messages=True)
@@ -242,7 +244,8 @@ await bot.answer_inline_query(
 
     chat = bot.get_chat(-100)                 # Chat با title، member_count، ...
     bot.ban_chat_member(-100, user_id=42)
-    bot.unban_chat_member(-100, user_id=42)
+    result = bot.unban_chat_member(-100, user_id=42)
+    result.was_banned                               # پیش از این مسدود بود؟
     bot.restrict_chat_member(-100, 42, mute=True, until=timedelta(hours=1))
     bot.restrict_chat_member(-100, 42, mute=False)          # رفع سکوت
     bot.promote_chat_member(-100, 42, can_delete_messages=True, can_pin_messages=True)
@@ -251,9 +254,58 @@ await bot.answer_inline_query(
 
 - `until` عدد یونیکس، `datetime` (بدون منطقهٔ زمانی یعنی وقت محلی) یا `timedelta` (از الان) می‌گیرد.
 - ban و restrict به دسترسی `can_restrict_members` نیاز دارند؛ وگرنه `Forbidden`.
+- `unban_chat_member` برای کاربری که مسدود نیست هم موفق است؛ `was_banned` می‌گوید پیش از این فراخوانی مسدود بوده یا نه. کاربر خودکار به گفتگو برنمی‌گردد، فقط دوباره می‌تواند با لینک، دعوت یا درخواست عضو شود.
 - `demote_chat_member` میانبر `promote_chat_member(..., moderator=False)` است.
-- میانبرهای `chat.ban(user_id)`، `chat.mute(user_id, until=...)` و `chat.unmute(user_id)` هم هستند.
+- میانبرهای `chat.ban(user_id)`، `chat.unban(user_id)`، `chat.get_banned(offset, limit)`، `chat.mute(user_id, until=...)` و `chat.unmute(user_id)` هم هستند.
 - ربات‌ها مدیر نمی‌شوند: `promote_chat_member` روی یک ربات خطای API می‌دهد. دسترسی‌های ربات را مدیران در برنامه تعیین می‌کنند و ربات با `get_chat(...).bot_rights` می‌خواندشان ([ربات در گروه و کانال](groups-channels.md)).
+
+### فهرست مسدودها {#banned-members}
+
+`get_chat_banned_members` (متد `getChatBannedMembers`) کاربران مسدود گروه یا کانال را برمی‌گرداند، **جدیدترین مسدودی اول**. ربات باید عضو گفتگو باشد و دسترسی `can_restrict_members` داشته باشد. `limit` از ۱ تا ۲۰۰ است (پیش‌فرض سرور ۱۰۰) و `offset` تعداد ردیف‌هایی است که رد می‌شوند (پیش‌فرض ۰).
+
+=== "async"
+
+    ```python
+    page = await bot.get_chat_banned_members(-100, limit=50)
+    print(page.total)                               # تعداد کل مسدودشدگان
+    for member in page.members:
+        print(member.user.id, member.user.username, member.banned_at_time)
+        if member.banned_by is not None:            # برای مسدودی‌های قدیمی None است
+            print("مسدودکننده:", member.banned_by.mention)
+
+    # همهٔ صفحه‌ها
+    offset = 0
+    while True:
+        page = await bot.get_chat_banned_members(-100, offset=offset, limit=200)
+        ...
+        if page.next_offset is None:
+            break
+        offset = page.next_offset
+    ```
+
+=== "sync"
+
+    ```python
+    page = bot.get_chat_banned_members(-100, limit=50)
+    print(page.total)                               # تعداد کل مسدودشدگان
+    for member in page.members:
+        print(member.user.id, member.user.username, member.banned_at_time)
+        if member.banned_by is not None:            # برای مسدودی‌های قدیمی None است
+            print("مسدودکننده:", member.banned_by.mention)
+
+    # همهٔ صفحه‌ها
+    offset = 0
+    while True:
+        page = bot.get_chat_banned_members(-100, offset=offset, limit=200)
+        ...
+        if page.next_offset is None:
+            break
+        offset = page.next_offset
+    ```
+
+- خروجی `ChatBannedMembers` است با `chat_id`، `total`، `offset`، `limit`، `has_more` و `members`؛ `next_offset` وقتی `has_more` درست است `offset + len(members)` و در غیر این صورت `None` است.
+- هر عضو یک `BannedMember` است: `user` (`id`، `username`، `name`، `is_bot`)، `banned_by` (همان شکل بدون `is_bot`؛ برای دادهٔ قدیمی `None`) و `banned_at` (زمان یونیکس، ثانیه؛ `banned_at_time` همان به صورت `datetime` در UTC).
+- `limit` بیرون از ۱ تا ۲۰۰ را سرور با `BadRequest` رد می‌کند؛ ربات بدون عضویت یا بدون `can_restrict_members` خطای `Forbidden` می‌گیرد.
 
 ## دستورهای ربات
 

@@ -101,7 +101,8 @@ with Bot(TOKEN) as bot:
 | answerInlineQuery | `answer_inline_query(inline_query_id, results, cache_time, is_personal, next_offset)` | `bool` |
 | getChat | `get_chat(chat_id)` | `Chat` (گروه و کانال: `bot_rights`، `privacy_mode`، `e2ee`) |
 | banChatMember | `ban_chat_member(chat_id, user_id)` | `BanResult` |
-| unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` |
+| unbanChatMember | `unban_chat_member(chat_id, user_id)` | `BanResult` (با `was_banned`) |
+| getChatBannedMembers | `get_chat_banned_members(chat_id, offset, limit)` | `ChatBannedMembers` |
 | promoteChatMember | `promote_chat_member(chat_id, user_id, can_*=...)` / `demote_chat_member(...)` | `PromoteResult` |
 | restrictChatMember | `restrict_chat_member(chat_id, user_id, mute, until)` | `RestrictResult` |
 | setMyCommands | `set_my_commands([("start", "شروع"), ...])` | `bool` |

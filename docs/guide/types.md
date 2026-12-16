@@ -122,12 +122,13 @@ await query.message.edit_text("انتخاب شد ✅")      # ویرایش پی�
 chat.id, chat.type, chat.title        # type: "private" / "group" / "channel"
 chat.is_private
 user.id, user.username, user.name
+user.is_bot                           # فقط در خروجی get_chat_banned_members
 user.mention                          # "@username" یا نام یا شناسه
 ```
 
 خروجی `get_chat` برای گروه و کانال این‌ها را هم دارد: `is_channel`، `is_verified`، `is_public`، `bot_rights` (یک `BotRights` با ۹ کلید `can_*`)، `privacy_mode` و `e2ee` ([ربات در گروه و کانال](groups-channels.md)).
 
-میانبرهای `Chat`: `send_message(text)`، `send_action(action)`، `get_info()` (همان `getChat`)، `ban(user_id)`، `unban(user_id)`، `mute(user_id, until=None)` و `unmute(user_id)`.
+میانبرهای `Chat`: `send_message(text)`، `send_action(action)`، `get_info()` (همان `getChat`)، `ban(user_id)`، `unban(user_id)`، `get_banned(offset=None, limit=None)` (همان `getChatBannedMembers`)، `mute(user_id, until=None)` و `unmute(user_id)`.
 
 !!! info "بدنهٔ وب‌هوک سبک‌تر است"
     در وب‌هوک، `chat` فقط `id` دارد (`type` و `title` نمی‌آید). برای جزئیات `await chat.get_info()` را صدا بزنید. فیلترهای نوع چت مثل `IsPrivate` روی چنین پیامی هیچ‌وقت منطبق نمی‌شوند؛ [Polling و وب‌هوک](polling-webhook.md#webhook-payload) را ببینید.
@@ -139,7 +140,9 @@ user.mention                          # "@username" یا نام یا شناسه
 | `BotInfo` | `get_me()` | `id`، `username`، `name`، `supports_inline_queries` |
 | `ChatActionResult` | `send_chat_action()` | `chat_id`، `action`، `expires_at`، `ok` |
 | `WebhookInfo` | `set_webhook()` / `get_webhook_info()` | `url`، `has_custom_certificate`، `pending_update_count` |
-| `BanResult` | ban / unban | `chat_id`، `user_id`، `banned` |
+| `BanResult` | ban / unban | `chat_id`، `user_id`، `banned`، `was_banned` (فقط unban: پیش از فراخوانی مسدود بود؟) |
+| `ChatBannedMembers` | `get_chat_banned_members()` | `chat_id`، `total`، `offset`، `limit`، `has_more`، `members` (فهرست `BannedMember`)، `next_offset` |
+| `BannedMember` | آیتم‌های `members` | `user` (`User` با `is_bot`)، `banned_by` (`User` یا `None`)، `banned_at`، `banned_at_time` |
 | `PromoteResult` | promote / demote | `chat_id`، `user_id`، `moderator`، `can_*` |
 | `RestrictResult` | `restrict_chat_member()` | `chat_id`، `user_id`، `muted`، `until` |
 | `BotCommand` | `get_my_commands()` | `command`، `description` |
