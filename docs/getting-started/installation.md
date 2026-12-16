@@ -12,7 +12,7 @@ pip install chaapy
 
 ```python
 import chaapar
-print(chaapar.__version__)   # 0.4.0
+print(chaapar.__version__)   # 0.4.1
 ```
 
 ## قابلیت‌های اختیاری

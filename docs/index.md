@@ -21,7 +21,7 @@ hide:
 [:fontawesome-brands-github: گیت‌هاب](https://github.com/MPMortazavi/chaapy){ .md-button }
 </div>
 
-<div class="chaapy-hero__badges"><span>نسخهٔ 0.4.0</span><span>پایتون ۳.۱۰ تا ۳.۱۴</span><span>تنها وابستگی: httpx</span><span>MIT</span></div>
+<div class="chaapy-hero__badges"><span>نسخهٔ 0.4.1</span><span>پایتون ۳.۱۰ تا ۳.۱۴</span><span>تنها وابستگی: httpx</span><span>MIT</span></div>
 </div>
 
 ## اولین ربات در چند خط
