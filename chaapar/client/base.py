@@ -25,6 +25,7 @@ from ..types import (
     ChaaparObject,
     Chat,
     ChatActionResult,
+    ChatBannedMembers,
     ClearedUpdates,
     DocumentFile,
     File,
@@ -607,8 +608,28 @@ class BaseBot:
         return self._call("banChatMember", {"chat_id": chat_id, "user_id": user_id}, parser=self._bind(BanResult))
 
     def unban_chat_member(self, chat_id: int, user_id: int) -> Any:
-        """``unbanChatMember`` (needs ``can_restrict_members``)."""
+        """``unbanChatMember`` (needs ``can_restrict_members``). Returns :class:`BanResult`.
+
+        Also succeeds for a user who is not banned; ``was_banned`` (v4.48.2) tells
+        whether the user was banned before this call.
+        """
         return self._call("unbanChatMember", {"chat_id": chat_id, "user_id": user_id}, parser=self._bind(BanResult))
+
+    def get_chat_banned_members(
+        self,
+        chat_id: int,
+        offset: Optional[int] = None,
+        limit: Optional[int] = None,
+    ) -> Any:
+        """``getChatBannedMembers``: banned users of a group or channel, newest ban first.
+
+        Needs a bot that is a member of the chat with ``can_restrict_members``
+        (v4.48.2). ``offset`` skips that many rows (server default 0); ``limit`` is
+        1-200 (server default 100). Returns :class:`ChatBannedMembers`; when
+        ``has_more`` is true, call again with ``offset + len(members)``.
+        """
+        params = {"chat_id": chat_id, "offset": offset, "limit": limit}
+        return self._call("getChatBannedMembers", params, parser=self._bind(ChatBannedMembers))
 
     def promote_chat_member(
         self,

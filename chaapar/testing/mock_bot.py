@@ -192,7 +192,8 @@ class MockBotMixin:
     :param name: ``getMe`` name.
     :param validate: answer like the server with ``BadRequest`` for documented limits
         (empty/too long text, caption > 4000, callback answer > 200, unknown chat
-        action, ttl out of range, invalid command list, inline answers out of limits).
+        action, ttl out of range, invalid command list, inline answers out of limits,
+        ``getChatBannedMembers`` ``limit`` outside 1-200).
     :param supports_inline_queries: ``getMe`` ``supports_inline_queries`` (inline mode on).
     :param minimal_results: return exactly the fields the real server returns
         (default; e.g. ``sendMessage`` -> only ``message_id`` and ``chat_id``), so code
@@ -222,6 +223,11 @@ class MockBotMixin:
         self.commands: List[Dict[str, str]] = []
         self.files: Dict[str, Dict[str, Any]] = {}
         self._file_ids = itertools.count(1)
+        #: known users (``add_user``; testers add the senders of the updates they feed)
+        self.users: Dict[int, Dict[str, Any]] = {}
+        #: ``{chat_id: {user_id: {"user", "banned_by", "banned_at"}}}`` kept by ban/unban
+        self.banned: Dict[int, Dict[int, Dict[str, Any]]] = {}
+        self._ban_seq = itertools.count(1)
 
     # ---- chats --------------------------------------------------------------
     def add_chat(self, chat_id: int, chat_type: str = "group", *, title: Optional[str] = None,
@@ -256,6 +262,71 @@ class MockBotMixin:
         with self._lock:
             self.chats[int(chat_id)] = info
         return dict(info)
+
+    # ---- users & bans -------------------------------------------------------
+    def add_user(self, user_id: int, username: Optional[str] = None, name: Optional[str] = None,
+                 is_bot: bool = False) -> Dict[str, Any]:
+        """Remember a user, so ``getChatBannedMembers`` shows their ``username`` / ``name``."""
+        info = {"id": int(user_id), "username": username, "name": name, "is_bot": bool(is_bot)}
+        with self._lock:
+            self.users[int(user_id)] = info
+        return dict(info)
+
+    def _user_info(self, user_id: int) -> Dict[str, Any]:
+        known = self.users.get(int(user_id))
+        if known is not None:
+            return dict(known)
+        return {"id": int(user_id), "username": None, "name": None, "is_bot": False}
+
+    def _bot_user(self) -> Dict[str, Any]:
+        return {"id": self.id, "username": self.bot_username, "name": self.bot_name}  # type: ignore[attr-defined]
+
+    def add_banned(self, chat_id: int, user_id: int, *, banned_by: Any = _UNSET,
+                   banned_at: Optional[int] = None) -> Dict[str, Any]:
+        """Mark a user as banned in a chat (as if ``banChatMember`` had been called).
+
+        ``banned_by`` defaults to this bot; pass a user dict (``id``, ``username``,
+        ``name``) or a :class:`~chaapar.types.User` for someone else, or ``None`` like the server does for old bans.
+        ``banned_at`` (unix seconds) defaults to now.
+        """
+        by = self._bot_user() if banned_by is _UNSET else (None if banned_by is None else dict(_plain(banned_by)))
+        if by is not None:
+            by.pop("is_bot", None)  # banned_by has the user shape without is_bot
+        entry = {"user": self._user_info(user_id), "banned_by": by,
+                 "banned_at": _now() if banned_at is None else int(banned_at), "_seq": next(self._ban_seq)}
+        with self._lock:
+            self.banned.setdefault(int(chat_id), {})[int(user_id)] = entry
+        return {k: v for k, v in entry.items() if k != "_seq"}
+
+    def is_banned(self, chat_id: int, user_id: int) -> bool:
+        """Whether the user is banned in the chat (by ``banChatMember`` or :meth:`add_banned`)."""
+        with self._lock:
+            return int(user_id) in self.banned.get(int(chat_id), {})
+
+    def _banned_page(self, method: str, p: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            chat_id = int(p["chat_id"])
+        except (KeyError, TypeError, ValueError):
+            raise _bad(method, 'Parameter "chat_id" is required') from None
+        try:
+            offset = max(0, int(p.get("offset", 0)))
+        except (TypeError, ValueError):
+            offset = 0
+        try:
+            limit = int(p.get("limit", 100))
+        except (TypeError, ValueError):
+            limit = 0
+        if not 1 <= limit <= 200:
+            if self.validate:
+                raise _bad(method, 'Parameter "limit" must be between 1 and 200')
+            limit = min(max(limit, 1), 200)
+        rows = sorted(self.banned.get(chat_id, {}).values(),
+                      key=lambda e: (e["banned_at"], e["_seq"]), reverse=True)  # newest ban first
+        page = rows[offset:offset + limit]
+        members = [{"user": dict(e["user"]), "banned_by": None if e["banned_by"] is None else dict(e["banned_by"]),
+                    "banned_at": e["banned_at"]} for e in page]
+        return {"chat_id": chat_id, "total": len(rows), "offset": offset, "limit": limit,
+                "has_more": offset + len(page) < len(rows), "members": members}
 
     # ---- files ------------------------------------------------------------
     def add_file(self, content: bytes = b"", *, kind: str = "document", file_id: Optional[str] = None,
@@ -599,8 +670,19 @@ class MockBotMixin:
             if self.validate:
                 _validate_inline_answer(method, p)
             return True
-        if key in ("banchatmember", "unbanchatmember"):
-            return {"chat_id": p.get("chat_id"), "user_id": p.get("user_id"), "banned": key == "banchatmember"}
+        if key == "banchatmember":
+            chat_id, user_id = p.get("chat_id"), p.get("user_id")
+            ids = _int_pair(chat_id, user_id)
+            if ids is not None and not self.is_banned(*ids):
+                self.add_banned(*ids)  # banning again keeps the first ban
+            return {"chat_id": chat_id, "user_id": user_id, "banned": True}
+        if key == "unbanchatmember":
+            chat_id, user_id = p.get("chat_id"), p.get("user_id")
+            ids = _int_pair(chat_id, user_id)
+            was_banned = ids is not None and self.banned.get(ids[0], {}).pop(ids[1], None) is not None
+            return {"chat_id": chat_id, "user_id": user_id, "banned": False, "was_banned": was_banned}
+        if key == "getchatbannedmembers":
+            return self._banned_page(method, p)
         if key == "promotechatmember":
             given = {r: _bool(p[r]) for r in _RIGHTS if r in p}
             if given:
@@ -628,6 +710,13 @@ class MockBotMixin:
             self.commands = []
             return True
         raise _bad(method, "Method not found", 404)
+
+
+def _int_pair(chat_id: Any, user_id: Any) -> Optional[Tuple[int, int]]:
+    try:
+        return int(chat_id), int(user_id)
+    except (TypeError, ValueError):
+        return None
 
 
 def _ext(name: str) -> str:

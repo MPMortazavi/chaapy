@@ -153,6 +153,9 @@ class _TesterBase:
                     self.bot._register_payload_file(kind, item.to_dict())
             for item in message.media or []:
                 self.bot._register_payload_file("photo" if item.type == "photo" else "document", item.to_dict())
+        sender = update.from_user
+        if sender is not None:  # getChatBannedMembers shows the username / name of known users
+            self.bot.add_user(sender.id, sender.username, sender.name, bool(sender.is_bot))
         chat = update.chat
         if chat is not None and chat.type:
             self._chat_types[chat.id] = chat.type

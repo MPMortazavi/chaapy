@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import datetime as _dt
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
 
 from .base import ChaaparObject
 from .keyboards import InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove
@@ -54,6 +54,8 @@ class User(ChaaparObject):
     id: int
     username: Optional[str] = None
     name: Optional[str] = None
+    #: set by ``getChatBannedMembers`` (``members[].user``)
+    is_bot: Optional[bool] = None
 
     @property
     def mention(self) -> str:
@@ -125,6 +127,10 @@ class Chat(ChaaparObject):
 
     def unban(self, user_id: int) -> Any:
         return self.bot.unban_chat_member(chat_id=self.id, user_id=user_id)
+
+    def get_banned(self, offset: Optional[int] = None, limit: Optional[int] = None) -> Any:
+        """Shortcut for ``bot.get_chat_banned_members(self.id, ...)``."""
+        return self.bot.get_chat_banned_members(chat_id=self.id, offset=offset, limit=limit)
 
     def mute(self, user_id: int, until: Optional[Union[int, _dt.datetime, _dt.timedelta]] = None) -> Any:
         return self.bot.restrict_chat_member(chat_id=self.id, user_id=user_id, mute=True, until=until)
@@ -640,9 +646,84 @@ class WebhookInfo(ChaaparObject):
 
 @dataclass
 class BanResult(ChaaparObject):
+    """Result of ``banChatMember`` / ``unbanChatMember``.
+
+    ``was_banned`` is set only by ``unbanChatMember`` (v4.48.2): whether the user was
+    banned before the call (unbanning a user who is not banned also succeeds).
+    """
+
     chat_id: int
     user_id: int
     banned: bool
+    was_banned: Optional[bool] = None
+
+
+@dataclass
+class BannedMember(ChaaparObject):
+    """One item of ``getChatBannedMembers`` ``members``.
+
+    ``user`` has ``is_bot``; ``banned_by`` (who banned them, without ``is_bot``) is
+    ``None`` for old bans; ``banned_at`` is a unix time in seconds.
+    """
+
+    user: User
+    banned_by: Optional[User] = None
+    banned_at: Optional[int] = None
+
+    @classmethod
+    def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        if isinstance(data.get("user"), dict):
+            data["user"] = User.from_dict(data["user"])
+        if isinstance(data.get("banned_by"), dict):
+            data["banned_by"] = User.from_dict(data["banned_by"])
+        return data
+
+    @property
+    def user_id(self) -> int:
+        return self.user.id
+
+    @property
+    def banned_at_time(self) -> Optional[_dt.datetime]:
+        """``banned_at`` as an aware UTC datetime (``None`` when missing)."""
+        if self.banned_at is None:
+            return None
+        return _dt.datetime.fromtimestamp(self.banned_at, tz=_dt.timezone.utc)
+
+
+@dataclass
+class ChatBannedMembers(ChaaparObject):
+    """Result of ``getChatBannedMembers``: one page of banned users, newest ban first.
+
+    ``total`` counts every banned user of the chat; when ``has_more`` is true there
+    are more rows after ``offset + len(members)``.
+    """
+
+    chat_id: int
+    total: int = 0
+    offset: int = 0
+    limit: Optional[int] = None
+    has_more: bool = False
+    members: List[BannedMember] = field(default_factory=list)
+
+    @classmethod
+    def _convert(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        members = data.get("members")
+        data["members"] = [BannedMember.from_dict(item) if isinstance(item, dict) else item
+                           for item in (members if isinstance(members, list) else [])]
+        if data.get("total") is None:
+            data["total"] = len(data["members"])
+        if data.get("offset") is None:
+            data["offset"] = 0
+        data["has_more"] = bool(data.get("has_more"))
+        return data
+
+    @property
+    def next_offset(self) -> Optional[int]:
+        """``offset`` of the next page, or ``None`` when this is the last one."""
+        return self.offset + len(self.members) if self.has_more else None
+
+    def __iter__(self) -> Iterator[BannedMember]:
+        return iter(self.members)
 
 
 @dataclass
@@ -685,6 +766,6 @@ __all__ = [
     "User", "Chat", "BotRights", "Location", "File", "PhotoFile", "DocumentFile", "Video", "Voice", "Audio",
     "MediaItem", "ForwardFrom", "Message", "CallbackQuery", "InlineQuery",
     "InlineQueryResultArticle", "InputTextMessageContent", "Update",
-    "BotInfo", "ChatActionResult", "WebhookInfo", "BanResult", "PromoteResult",
+    "BotInfo", "ChatActionResult", "WebhookInfo", "BanResult", "BannedMember", "ChatBannedMembers", "PromoteResult",
     "RestrictResult", "BotCommand", "ClearedUpdates",
 ]
